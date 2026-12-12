@@ -30,7 +30,9 @@ SQLite is the default and fine for small installations. For many users or severa
 | `dav.public_free_busy` | Owners may switch on a secret address that shows the [busy times](access.md#busy-times-without-an-account) of a calendar without an account. Off by default. |
 | `dav.default_calendar`, `dav.default_addressbook` | What new accounts start with; empty for nothing. |
 | `dav.sync_history_days` | How long deletions are remembered. A client that was away longer loads everything again. |
-| `dav.max_*` | Limits, also reported to clients. |
+| `dav.max_collections`, `dav.max_objects`, `dav.max_storage_mb` | Limits per owner: calendars and address books (and as many shared ones), entries, and their size. What others write into a shared calendar counts for its owner. When a limit is reached, changing and deleting still work, and invitations are no longer delivered. The DAViCal import is not limited. |
+| `dav.max_messages_per_day` | Invitations and answers one person can send to another within a day. |
+| `dav.max_*` (others) | Limits of single objects and requests, also reported to clients. |
 
 ## Single sign-on
 

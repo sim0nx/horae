@@ -47,6 +47,9 @@ precondition `CALDAV:max-instances` or `valid-calendar-data`: series with more t
 invitation that would fill the calendar of its recipient (more than 16 times a day, for example) is not delivered; the
 sender sees the schedule status 5.1.
 
+Every owner has a [limit](configuration.md) of collections, objects and stored data; beyond it requests are answered with 507
+and `DAV:quota-not-exceeded` (RFC 4331 §6). An inbox keeps the latest 1,000 messages.
+
 ## Not implemented
 
 - Invitations by e-mail (iMIP, RFC 6047) and between servers. Attendees without an account on this server get the

@@ -16,7 +16,7 @@ from backend.db.models import Binding, Collection, CollectionKind, DavPrincipal,
 from backend.ical import calendar as ical
 from backend.ical import times, vcard
 from backend.ical.filters import COLLATIONS
-from backend.services import access, collections, items
+from backend.services import access, collections, items, quotas
 
 Getter = Callable[[Context, Resource], Awaitable[Element | None]]
 Setter = Callable[[Context, Resource, Element | None], Awaitable[None]]
@@ -757,14 +757,22 @@ async def _change_dead(ctx: Context, resource: Resource, name: str, value: Eleme
     # the right to change the own home is enough to get here; these properties belong to the collection of the owner
     await ctx.require(resource, Privilege.WRITE_PROPERTIES)
   row = await ctx.session.scalar(sa.select(DeadProperty).where(scope, DeadProperty.name == name))
+  text = xml.to_text(value) if value is not None else ''
+  if text:
+    if len(name) > quotas.MAX_PROPERTY_NAME or len(text) > quotas.MAX_PROPERTY_BYTES:
+      raise quotas.exceeded('the property is too long')
+    if row is None and (await ctx.session.scalar(sa.select(sa.func.count()).select_from(DeadProperty).where(scope)) or 0) >= quotas.MAX_PROPERTIES:
+      raise quotas.exceeded(f'at most {quotas.MAX_PROPERTIES} properties can be stored')
+    owner_id = resource.need_collection().owner_id
+    (await quotas.usage(ctx.session, owner_id, ctx.settings.dav)).add(size=len(text) - (len(row.value) if row is not None else 0))
   if value is None:
     if row is not None:
       await ctx.session.delete(row)
   elif row is not None:
-    row.value = xml.to_text(value)
+    row.value = text
   else:
     owner = {'item_id': resource.item.id} if resource.item is not None else {'collection_id': resource.need_collection().id}
-    ctx.session.add(DeadProperty(name=name[:500], value=xml.to_text(value), **owner))
+    ctx.session.add(DeadProperty(name=name, value=text, **owner))
   await ctx.session.flush()
 
 

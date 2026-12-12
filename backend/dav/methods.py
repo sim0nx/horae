@@ -22,7 +22,7 @@ from backend.db.base import utcnow
 from backend.db.models import Collection, CollectionKind, Item
 from backend.ical import calendar as ical
 from backend.ical import freebusy, times
-from backend.services import collections, items, scheduling, transfer
+from backend.services import collections, items, quotas, scheduling, transfer
 from backend.services import freebusy as freebusy_service
 
 DAV_CLASSES = '1, 2, 3, access-control, extended-mkcol, bind, calendar-access, calendar-schedule, calendar-auto-schedule, addressbook'
@@ -444,6 +444,7 @@ async def mkcol(ctx: Context) -> fastapi.Response:
   component_set = values.get(cal('supported-calendar-component-set'))
   components = [(node.get('name') or '').upper() for node in xml.children(component_set, cal('comp'))] if component_set is not None else []
   name = xml.text_of(values.get(dav('displayname')))
+  await quotas.check_collections(ctx.session, resource.principal, ctx.settings.dav)
   collection = await collections.create(ctx.session, resource.principal, kind, name=resource.name, display_name=name, components=components)
 
   # these are fixed at creation and have no setter

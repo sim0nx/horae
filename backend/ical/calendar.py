@@ -28,7 +28,7 @@ MAX_PER_DAY = 288  # every five minutes
 MAX_ZONE_CHANGES = 1000
 # seconds one request may spend on calculating instances; the calculation blocks the worker for everybody else
 MAX_CALCULATION = 5.0
-_spent: contextvars.ContextVar[float] = contextvars.ContextVar('calculation', default=0.0)
+_budget: contextvars.ContextVar['Budget | None'] = contextvars.ContextVar('calculation', default=None)
 MAX_PAST_INSTANCES = 100_000
 _WEEKDAYS = ('MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU')
 _FREQUENCIES = ('YEARLY', 'MONTHLY', 'WEEKLY', 'DAILY', 'HOURLY', 'MINUTELY', 'SECONDLY')
@@ -553,13 +553,13 @@ def _check_expandable(tree: Component) -> None:
   if limits is None:
     return
   start = times.to_utc(limits[0], dt.UTC)
-  token = _spent.set(0.0)  # an import of many objects must not run out of time
+  token = _budget.set(Budget())  # an import of many objects must not run out of time
   try:
     _expand(tree, _shift(start, -DAY), _shift(start, DAY), timezone=dt.UTC, limit=10, cut=True)
   except Exception as exc:  # the libraries raise all kinds of errors
     raise InvalidCalendarError(f'the recurrence cannot be calculated: {exc}') from exc
   finally:
-    _spent.reset(token)
+    _budget.reset(token)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -614,6 +614,30 @@ def is_recurring(tree: Component) -> bool:
 
 class TooManyInstancesError(ValueError):
   """The window holds more instances than the server computes."""
+
+
+@dataclasses.dataclass(slots=True)
+class Budget:
+  """Time used for calculating instances, shared by everything one request does.
+
+  Attributes:
+    spent: Seconds of processor time.
+  """
+
+  spent: float = 0.0
+
+
+def budget() -> Budget:
+  """The budget of the current request; created on first use.
+
+  Returns:
+    The budget.
+  """
+  found = _budget.get()
+  if found is None:
+    found = Budget()
+    _budget.set(found)
+  return found
 
 
 def instances(tree: Component, start: dt.datetime, end: dt.datetime, *, timezone: dt.tzinfo = dt.UTC, limit: int = 3000, cut: bool = False) -> list[Instance]:
@@ -706,13 +730,14 @@ def _walk(tree: Component, start: dt.datetime, end: dt.datetime, *, timezone: dt
   starts = [times.to_utc(limits[0], timezone) for item in calendar.walk(name) if (limits := span(item)) is not None]
   query = recurring_ical_events.of(calendar, components=[name])
   seen: set[tuple[dt.datetime, dt.datetime]] = set()
+  time_used = budget()
   for begin, until in _steps(start, end, min(starts, default=start)):
-    if _spent.get() > MAX_CALCULATION:
+    if time_used.spent > MAX_CALCULATION:
       raise TooManyInstancesError('the request needs too much time to calculate recurring events')
-    clock = time.perf_counter()
+    clock = time.thread_time()
     # the library compares floating times and dates loosely, so ask for a little more and test exactly below
     part = query.between(_shift(begin, -times.MAX_OFFSET), _shift(until, times.MAX_OFFSET))
-    _spent.set(_spent.get() + time.perf_counter() - clock)
+    time_used.spent += time.thread_time() - clock
     for item in part:
       limits, recurrence_id = span(item), _moment(item, 'RECURRENCE-ID')
       if limits is None or recurrence_id is None:

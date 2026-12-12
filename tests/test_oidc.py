@@ -124,7 +124,7 @@ async def test_auto_activate(client: httpx2.AsyncClient, configure: Any, provide
 
 
 async def test_oidc_login_skips_mfa(client: httpx2.AsyncClient, configure: Any, provider: FakeProvider, db: AsyncSession) -> None:
-  configure(auto_activate=True)
+  configure(auto_activate=True, link_verified_email=True)
   user = await make_user(db, 'mfa@example.org')
   user.otp_required = True
   await db.commit()
@@ -137,8 +137,8 @@ async def test_oidc_login_skips_mfa(client: httpx2.AsyncClient, configure: Any, 
 # --- linking ---------------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.usefixtures('configure')
-async def test_verified_email_links_existing_account(client: httpx2.AsyncClient, provider: FakeProvider, db: AsyncSession) -> None:
+async def test_verified_email_links_existing_account(client: httpx2.AsyncClient, configure: Any, provider: FakeProvider, db: AsyncSession) -> None:
+  configure(link_verified_email=True)
   alice = await make_user(db, 'alice@example.org', BuiltinRole.ADMIN)
 
   response = await sso(client, provider, claims_for('alice-sub', 'ALICE@example.org'))
@@ -164,8 +164,8 @@ async def test_email_collision_without_trusted_link_is_refused(
   assert await count(db, OidcIdentity) == 0
 
 
-@pytest.mark.usefixtures('configure')
-async def test_user_without_oidc_permission_is_refused(client: httpx2.AsyncClient, provider: FakeProvider, db: AsyncSession) -> None:
+async def test_user_without_oidc_permission_is_refused(client: httpx2.AsyncClient, configure: Any, provider: FakeProvider, db: AsyncSession) -> None:
+  configure(link_verified_email=True)
   user = await make_user(db, 'pw-only@example.org')
   user.allow_oidc = False
   await db.commit()
@@ -373,3 +373,21 @@ async def test_providers_endpoint(app: fastapi.FastAPI, client: httpx2.AsyncClie
 def test_oidc_settings_validation(changes: dict[str, Any]) -> None:
   with pytest.raises(pydantic.ValidationError):
     oidc_settings(**changes)
+
+
+@pytest.mark.usefixtures('configure')
+async def test_accounts_are_not_linked_by_email_unless_configured(client: httpx2.AsyncClient, provider: FakeProvider, db: AsyncSession) -> None:
+  await make_user(db, 'admin@example.org', BuiltinRole.ADMIN)
+
+  assert error_of(await sso(client, provider, claims_for('attacker', 'admin@example.org', verified=True))) == 'email_in_use'
+
+
+async def test_an_unreachable_provider_is_not_an_internal_error(client: httpx2.AsyncClient, app: fastapi.FastAPI, configure: Any) -> None:
+  configure()
+
+  def unreachable(request: httpx2.Request) -> httpx2.Response:
+    raise httpx2.ConnectError('no route', request=request)
+
+  app.state.oidc = OidcClient(oidc_settings(), transport=httpx2.MockTransport(unreachable))
+
+  assert error_of(await client.get('/api/v1/auth/oidc/login')) == 'provider_error'

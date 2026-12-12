@@ -155,6 +155,8 @@ class Item(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     first_start: Start of the first instance (UTC); None = matches every time range.
     last_end: End of the last instance (UTC); None = endless or unknown.
     seq: Number of the last change in the collection (see `Collection.sync_seq`).
+    size: Bytes of `data`.
+    sender_id: Who sent it, if it was not stored by its owner: a scheduling message or the event of an invitation.
   """
 
   __tablename__ = 'item'
@@ -164,6 +166,7 @@ class Item(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     sa.Index('ix_item_collection_seq', 'collection_id', 'seq'),
     sa.Index('ix_item_collection_range', 'collection_id', 'first_start', 'last_end'),
     sa.Index('ix_item_uid', 'uid'),
+    sa.Index('ix_item_sender', 'sender_id', 'created_at'),
   )
 
   collection_id: orm.Mapped[uuid.UUID] = orm.mapped_column(sa.ForeignKey('collection.id', ondelete='CASCADE'))
@@ -177,6 +180,8 @@ class Item(UUIDPrimaryKeyMixin, TimestampMixin, Base):
   first_start: orm.Mapped[dt.datetime | None]
   last_end: orm.Mapped[dt.datetime | None]
   seq: orm.Mapped[int] = orm.mapped_column(sa.BigInteger)
+  size: orm.Mapped[int]
+  sender_id: orm.Mapped[uuid.UUID | None] = orm.mapped_column(sa.ForeignKey('principal.id', ondelete='SET NULL'))
 
 
 class Tombstone(Base):

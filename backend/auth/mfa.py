@@ -128,6 +128,11 @@ async def has_second_factor(session: AsyncSession, user: User) -> bool:
   return bool({MfaMethod.TOTP, MfaMethod.WEBAUTHN} & set(await methods(session, user)))
 
 
+async def _changed_one(session: AsyncSession, query: sa.Update) -> bool:
+  result = await session.execute(query.execution_options(synchronize_session='fetch'))
+  return bool(getattr(result, 'rowcount', 0) == 1)
+
+
 # --- TOTP ------------------------------------------------------------------------------------------------------------
 
 
@@ -164,19 +169,21 @@ async def start_totp(session: AsyncSession, secretbox: SecretBox, user: User) ->
   return secret, uri
 
 
-def _verify_totp_code(secretbox: SecretBox, credential: TotpCredential, code: str, *, now: float | None = None) -> bool:
+async def _use_totp_code(session: AsyncSession, secretbox: SecretBox, credential: TotpCredential, code: str) -> bool:
   code = code.strip().replace(' ', '')
   if len(code) != TOTP_DIGITS or not code.isdigit():
     return False
   secret = secretbox.decrypt(credential.secret_encrypted, context=_totp_context(credential.user_id)).decode()
   totp = pyotp.TOTP(secret, digits=TOTP_DIGITS, interval=TOTP_INTERVAL)
-  current_step = int((now if now is not None else time.time()) // TOTP_INTERVAL)
+  current_step = int(time.time() // TOTP_INTERVAL)
   for step in range(current_step - TOTP_WINDOW, current_step + TOTP_WINDOW + 1):
     if credential.last_used_step is not None and step <= credential.last_used_step:
       continue  # replay of an already used (or older) code
     if hmac.compare_digest(totp.generate_otp(step), code):
-      credential.last_used_step = step
-      return True
+      # the database decides: of two requests with the same code at the same moment only one changes the row
+      unused = sa.or_(TotpCredential.last_used_step.is_(None), TotpCredential.last_used_step < step)
+      query = sa.update(TotpCredential).where(TotpCredential.user_id == credential.user_id, unused).values(last_used_step=step)
+      return await _changed_one(session, query)
   return False
 
 
@@ -198,7 +205,7 @@ async def confirm_totp(session: AsyncSession, secretbox: SecretBox, user: User, 
   credential = await session.get(TotpCredential, user.id)
   if credential is None or credential.confirmed_at is not None:
     raise Problem(409, 'Conflict', 'no TOTP setup in progress')
-  if not _verify_totp_code(secretbox, credential, code):
+  if not await _use_totp_code(session, secretbox, credential, code):
     raise Problem(422, 'Invalid code')
   credential.confirmed_at = utcnow()
   await session.flush()
@@ -220,7 +227,7 @@ async def verify_totp(session: AsyncSession, secretbox: SecretBox, user: User, c
   credential = await session.get(TotpCredential, user.id)
   if credential is None or credential.confirmed_at is None:
     return False
-  return _verify_totp_code(secretbox, credential, code)
+  return await _use_totp_code(session, secretbox, credential, code)
 
 
 async def remove_totp(session: AsyncSession, user: User) -> None:
@@ -303,9 +310,7 @@ async def use_recovery_code(session: AsyncSession, user: User, code: str) -> boo
   rows = (await session.scalars(sa.select(RecoveryCode).where(RecoveryCode.user_id == user.id, RecoveryCode.used_at.is_(None)))).all()
   for row in rows:
     if await passwords.verify_password(row.code_hash, normalized):
-      row.used_at = utcnow()
-      await session.flush()
-      return True
+      return await _changed_one(session, sa.update(RecoveryCode).where(RecoveryCode.id == row.id, RecoveryCode.used_at.is_(None)).values(used_at=utcnow()))
   return False
 
 

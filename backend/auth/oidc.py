@@ -8,6 +8,7 @@ import asyncio
 import hashlib
 import time
 import urllib.parse
+from collections.abc import Awaitable
 from typing import Any
 
 import httpx2
@@ -150,6 +151,13 @@ class OidcClient:
     return httpx2.AsyncClient(timeout=HTTP_TIMEOUT_SECONDS, follow_redirects=False, transport=self._transport)
 
   @staticmethod
+  async def _send(request: Awaitable[httpx2.Response], what: str) -> httpx2.Response:
+    try:
+      return await request
+    except (httpx2.HTTPError, httpx2.InvalidURL) as exc:
+      raise OidcError('provider_error', f'{what}: {type(exc).__name__}') from exc
+
+  @staticmethod
   def _json(response: httpx2.Response, what: str) -> dict[str, Any]:
     if response.status_code != 200:
       raise OidcError('provider_error', f'{what}: HTTP {response.status_code}')
@@ -178,7 +186,7 @@ class OidcClient:
     issuer = str(self.settings.issuer)
     url = issuer.rstrip('/') + '/.well-known/openid-configuration'
     async with self._client() as client:
-      data = self._json(await client.get(url), 'discovery')
+      data = self._json(await self._send(client.get(url), 'discovery'), 'discovery')
     try:
       metadata = ProviderMetadata.model_validate(data)
     except pydantic.ValidationError as exc:
@@ -195,7 +203,7 @@ class OidcClient:
         return self._jwks
     jwks_uri = str((await self.metadata()).jwks_uri)
     async with self._client() as client:
-      data = self._json(await client.get(jwks_uri), 'jwks')
+      data = self._json(await self._send(client.get(jwks_uri), 'jwks'), 'jwks')
     try:
       keyset = jwk.KeySet.import_key_set(data)  # ty: ignore[invalid-argument-type]  # validated by joserfc
     except (JoseError, ValueError, TypeError) as exc:
@@ -249,13 +257,13 @@ class OidcClient:
     """
     metadata = await self.metadata()
     async with self._client() as client:
-      response = await client.post(
+      request = client.post(
         str(metadata.token_endpoint),
         data={'grant_type': 'authorization_code', 'code': code, 'redirect_uri': self.settings.redirect_uri, 'code_verifier': code_verifier},
         auth=(str(self.settings.client_id), self.settings.secret()),
         headers={'Accept': 'application/json'},
       )
-      tokens_data = self._json(response, 'token')
+      tokens_data = self._json(await self._send(request, 'token'), 'token')
     try:
       tokens = TokenResponse.model_validate(tokens_data)
     except pydantic.ValidationError as exc:
@@ -300,8 +308,8 @@ class OidcClient:
 
   async def _userinfo(self, endpoint: str, access_token: str, *, subject: str) -> dict[str, Any]:
     async with self._client() as client:
-      response = await client.get(endpoint, headers={'Authorization': f'Bearer {access_token}', 'Accept': 'application/json'})
-      data = self._json(response, 'userinfo')
+      request = client.get(endpoint, headers={'Authorization': f'Bearer {access_token}', 'Accept': 'application/json'})
+      data = self._json(await self._send(request, 'userinfo'), 'userinfo')
     if data.get('sub') != subject:
       raise OidcError('invalid_token', 'userinfo subject does not match the id_token')
     return data

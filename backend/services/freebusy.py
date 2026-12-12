@@ -10,7 +10,7 @@ from backend.db.models import Collection, CollectionKind, DavPrincipal, Item
 from backend.ical import calendar as ical
 from backend.ical import freebusy, times
 from backend.ical.freebusy import Period
-from backend.services import collections
+from backend.services import collections, compute
 
 
 def in_range(start: dt.datetime | None, end: dt.datetime | None) -> sa.ColumnElement[bool]:
@@ -29,6 +29,13 @@ def in_range(start: dt.datetime | None, end: dt.datetime | None) -> sa.ColumnEle
   if start is not None:
     conditions.append(sa.or_(Item.last_end.is_(None), Item.last_end >= start))
   return sa.and_(*conditions)
+
+
+def _busy_periods(
+  data: list[str], start: dt.datetime, end: dt.datetime, *, timezone: dt.tzinfo, address: str | None, exclude_uid: str | None, limit: int
+) -> list[Period]:
+  trees = (ical.parse_tree(text) for text in data)
+  return freebusy.busy_periods(trees, start, end, timezone=timezone, address=address, exclude_uid=exclude_uid, limit=limit)
 
 
 async def busy_in(
@@ -50,10 +57,10 @@ async def busy_in(
   periods: list[Period] = []
   for calendar in calendars:
     query = sa.select(Item.data).where(Item.collection_id == calendar.id, Item.component.in_(('VEVENT', 'VFREEBUSY')), in_range(start, end))
-    trees = [ical.parse_tree(data) for data in (await session.scalars(query)).all()]
+    data = list((await session.scalars(query)).all())
     address = f'mailto:{calendar.owner.email}' if calendar.owner.email is not None else None
     timezone = times.timezone_of(calendar.timezone)
-    periods += freebusy.busy_periods(trees, start, end, timezone=timezone, address=address, exclude_uid=exclude_uid, limit=limit)
+    periods += await compute.run(_busy_periods, data, start, end, timezone=timezone, address=address, exclude_uid=exclude_uid, limit=limit)
   return freebusy.merge(periods)
 
 

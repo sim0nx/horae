@@ -16,7 +16,7 @@ from backend.dav.resources import Resource, ResourceKind
 from backend.dav.xml import Element, dav, element, href
 from backend.db.base import utcnow
 from backend.db.models import Collection, DavPrincipal, GranteeKind, Lock
-from backend.services import audit, collections, items
+from backend.services import audit, collections, items, quotas
 
 _TIMEOUT = re.compile(r'Second-(\d{1,10})', re.IGNORECASE)
 
@@ -266,6 +266,7 @@ async def bind(ctx: Context) -> fastapi.Response:
   bound = {row.collection_id for row in await collections.bindings_of(ctx.session, home.principal)}
   if source.collection.id in bound:
     raise DavError(409, 'the collection is already bound here', dav('cycle-allowed'))
+  await quotas.check_bindings(ctx.session, home.principal, ctx.settings.dav)
   await collections.bind(ctx.session, home.principal, source.collection, segment)
   return fastapi.Response(status_code=201, headers={'Location': f'{home.url}{urls.quote(segment)}/'})
 

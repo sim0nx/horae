@@ -111,6 +111,8 @@ def decode_path(raw_path: str) -> list[str]:
     segments = [urllib.parse.unquote(part, errors='strict') for part in raw_path.removeprefix('/dav').strip('/').split('/')]
   except UnicodeDecodeError as exc:
     raise DavError(400, 'invalid percent-encoding in the URL') from exc
+  if any('\x00' in segment for segment in segments):  # no name has one, and PostgreSQL refuses to look for it
+    raise not_found()
   return [] if segments == [''] else segments
 
 
@@ -122,8 +124,14 @@ def path_of(href: str) -> str:
 
   Returns:
     The percent-encoded path.
+
+  Raises:
+    DavError: 400 if it is not a URL.
   """
-  return urllib.parse.urlsplit(href.strip()).path
+  try:
+    return urllib.parse.urlsplit(href.strip()).path
+  except ValueError as exc:
+    raise DavError(400, 'invalid URL') from exc
 
 
 async def resolve(session: AsyncSession, raw_path: str) -> Resource:  # noqa: PLR0911  # one return per form of URL

@@ -2,7 +2,8 @@
 
 import dataclasses
 import datetime as dt
-from collections.abc import Awaitable, Callable
+import itertools
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 import fastapi
 import sqlalchemy as sa
@@ -20,8 +21,8 @@ from backend.ical import calendar as ical
 from backend.ical import contentlines, filters, freebusy, retrieval, times, vcard
 from backend.ical.filters import CompFilter, MatchType, ParamFilter, PropFilter, TextMatch, TimeRange
 from backend.ical.retrieval import CompSelection, DataRequest
+from backend.services import compute, items
 from backend.services import freebusy as freebusy_service
-from backend.services import items
 from backend.services.collections import check_timezone
 
 Report = Callable[[Context, Resource, Element], Awaitable[fastapi.Response]]
@@ -210,10 +211,26 @@ async def _calendar_data(ctx: Context, resource: Resource, request: DataRequest,
   text = loaded.text
   if not request.is_plain:
     try:
-      text = retrieval.apply(loaded.tree or ical.parse_tree(text), request, timezone=timezone, limit=ctx.settings.dav.max_instances)
+      tree = loaded.tree or ical.parse_tree(text)
+      text = await compute.run(retrieval.apply, tree, request, timezone=timezone, limit=ctx.settings.dav.max_instances)
     except ical.TooManyInstancesError as exc:
       raise calendar_condition('max-instances', str(exc)) from exc
   return element(cal('calendar-data'), text=text.replace('\r\n', '\n'))
+
+
+async def _matching(ctx: Context, candidates: list[Resource], node: CompFilter, timezone: dt.tzinfo) -> AsyncIterator[Resource]:
+  # in parts, because most of the time goes into changing threads if every object is tested on its own
+  def test(part: list[content.Content]) -> list[bool]:
+    return [filters.matches_calendar(node, item.tree or ical.parse_tree(item.text), timezone) for item in part]
+
+  for part in itertools.batched(candidates, 100, strict=False):
+    try:
+      matches = await compute.run(test, [await content.load(ctx, candidate) for candidate in part])
+    except ical.TooManyInstancesError as exc:
+      raise calendar_condition('max-instances', str(exc)) from exc
+    for candidate, found in zip(part, matches, strict=True):
+      if found:
+        yield candidate
 
 
 async def calendar_query(ctx: Context, resource: Resource, root: Element) -> fastapi.Response:
@@ -236,14 +253,7 @@ async def calendar_query(ctx: Context, resource: Resource, root: Element) -> fas
     await ctx.require(target, Privilege.READ_CONTENT)
     timezone = _query_timezone(root, target.need_collection().timezone)
     conditions = [freebusy_service.in_range(window.start, window.end) for window in windows]
-    for candidate in await _candidates(ctx, target, *conditions):
-      loaded = await content.load(ctx, candidate)
-      try:
-        matches = filters.matches_calendar(node, loaded.tree or ical.parse_tree(loaded.text), timezone)
-      except ical.TooManyInstancesError as exc:
-        raise calendar_condition('max-instances', str(exc)) from exc
-      if not matches:
-        continue
+    async for candidate in _matching(ctx, await _candidates(ctx, target, *conditions), node, timezone):
       if len(answer.nodes) >= limit:
         answer.truncated(resource.url)
         return answer.document()
@@ -262,7 +272,11 @@ async def _multiget(
   answer = _Answer(ctx, PropRequest.of(root))
   parents: dict[str, Resource | None] = {}
   for link in links:
-    path = resources.path_of(link)
+    try:
+      path = resources.path_of(link)
+    except DavError:
+      answer.nodes.append(xml.status_response(link, 404))
+      continue
     folder, _, name = path.rpartition('/')
     if folder not in parents:
       try:
@@ -488,6 +502,7 @@ async def principal_property_search(ctx: Context, resource: Resource, root: Elem
   applies_to_all = xml.child(root, dav('apply-to-principal-collection-set')) is not None
   if not applies_to_all and resource.kind not in {ResourceKind.PRINCIPALS, ResourceKind.ROOT}:
     raise DavError(403, 'search the principal collection', dav('supported-report'))
+  _check_size(root, lambda _name, message: DavError(403, message, dav('number-of-matches-within-limits')))
   conditions: list[sa.ColumnElement[bool]] = []
   for search in xml.children(root, dav('property-search')):
     prop = xml.child(search, dav('prop'))

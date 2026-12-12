@@ -214,8 +214,8 @@ class OidcSettings(_Section):
     roles_claim: ID token / userinfo claim holding group or role names for the role mapping.
     auto_activate: New accounts from a first OIDC login are usable at once; otherwise they wait for an admin.
     link_verified_email: Link an OIDC login to an existing account with the same e-mail if the provider marks it
-      verified. Only enable for a provider you fully trust: whoever controls its e-mail verification can take over
-      local accounts.
+      verified. Off by default: whoever controls e-mail addresses at the provider could take over local accounts,
+      admins included. Users can always link their account themselves while they are signed in.
     display_name: Label of the login button.
     success_redirect: Where the browser goes after the callback (relative path).
     error_redirect: Where the browser goes after a failed callback (relative path; `?error=<code>` is added).
@@ -230,7 +230,7 @@ class OidcSettings(_Section):
   redirect_uri: str | None = None
   roles_claim: str = 'groups'
   auto_activate: bool = False
-  link_verified_email: bool = True
+  link_verified_email: bool = False
   display_name: str = 'Single sign-on'
   success_redirect: str = '/'
   error_redirect: str = '/login'
@@ -294,6 +294,10 @@ class DavSettings(_Section):
     max_instances: Most instances a recurring event may have in one query window (`CALDAV:max-instances`).
     max_multiget: Most hrefs of one multiget report.
     max_results: Most resources a query or sync report returns before it is truncated (507).
+    max_collections: Most calendars and address books of one owner, and most shared ones shown in their homes.
+    max_objects: Most calendar and address objects of one owner.
+    max_storage_mb: Most data of one owner.
+    max_messages_per_day: Most invitations and answers one person can send to another within a day.
     lock_timeout_seconds: Longest lifetime of a WebDAV lock.
     sync_history_days: How long deletions are remembered for `sync-collection`; older sync tokens become invalid.
   """
@@ -310,6 +314,10 @@ class DavSettings(_Section):
   max_instances: int = pydantic.Field(default=3000, ge=100, le=100_000)
   max_multiget: int = pydantic.Field(default=5000, ge=100, le=100_000)
   max_results: int = pydantic.Field(default=10_000, ge=100, le=1_000_000)
+  max_collections: int = pydantic.Field(default=200, ge=2, le=10_000)
+  max_objects: int = pydantic.Field(default=100_000, ge=1, le=10_000_000)
+  max_storage_mb: int = pydantic.Field(default=1024, ge=1, le=1024 * 1024)
+  max_messages_per_day: int = pydantic.Field(default=200, ge=1, le=100_000)
   lock_timeout_seconds: int = pydantic.Field(default=3600, ge=60, le=7 * 24 * 3600)
   sync_history_days: int = pydantic.Field(default=180, ge=7)
 

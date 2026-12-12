@@ -22,7 +22,7 @@ from backend.ical import calendar as ical
 from backend.ical import contentlines, itip, times
 from backend.ical.contentlines import Component
 from backend.ical.itip import Role
-from backend.services import access, collections, freebusy, items, principals
+from backend.services import access, collections, compute, freebusy, items, principals, quotas
 from backend.settings import DavSettings
 
 # RFC 5546 §3.6 / RFC 6638 §3.2.9
@@ -113,16 +113,17 @@ async def save(
     DavError: With the violated precondition.
   """
   address = _address(collection.owner)
+  usage = await quotas.usage(session, collection.owner_id, settings)
   tree: Component | None = None
   if settings.auto_schedule and collection.kind == CollectionKind.CALENDAR and address is not None:
     try:
-      tree = ical.validate(data, max_attendees=settings.max_attendees).tree
+      tree = (await compute.run(ical.validate, data, max_attendees=settings.max_attendees)).tree
     except ical.InvalidCalendarError as exc:
       raise calendar_condition(exc.precondition, str(exc)) from exc
   old = ical.parse_tree(existing.data) if existing is not None and tree is not None else None
   role, old_role = (itip.role_of(tree, address), itip.role_of(old, address)) if address is not None else (Role.NONE, Role.NONE)
   if tree is None or address is None or Role.NONE == role == old_role:
-    item = await items.store(session, collection, name, data, seq=seq, settings=settings, existing=existing, url=url)
+    item = await items.store(session, collection, name, data, seq=seq, settings=settings, existing=existing, url=url, usage=usage)
     item.schedule_tag = None
     return Saved(item, unchanged=True)
 
@@ -141,7 +142,7 @@ async def save(
     await _invite(session, collection.owner, address, tree, old if old_role == Role.ORGANIZER else None, settings=settings)
   after = contentlines.serialize(tree)
   unchanged = after == before
-  item = await items.store(session, collection, name, data if unchanged else after, seq=seq, settings=settings, existing=existing, url=url)
+  item = await items.store(session, collection, name, data if unchanged else after, seq=seq, settings=settings, existing=existing, url=url, usage=usage)
   item.schedule_tag = new_tag() if role != Role.NONE else None
   await session.flush()
   return Saved(item, unchanged)
@@ -271,12 +272,17 @@ async def _deliver_request(session: AsyncSession, sender: DavPrincipal, recipien
     return NOT_DELIVERED, None
   event = ical.master_of(view)
   uid, summary = event.value('UID'), event.value('SUMMARY')
+  known = any(item.schedule_tag is not None for item, _calendar in await _objects_of(session, principal, uid))
+  flooding = await quotas.is_flooding(session, sender, principal, settings)
+  if not known and (flooding or not (await quotas.usage(session, principal.id, settings)).fits(objects=1, size=len(contentlines.serialize(view)))):
+    return NOT_DELIVERED, None
   answer = await _automatic_answer(session, principal, view, uid)
   if answer is not None:
     for item in ical.main_components(view):
       if (prop := itip.attendee(item, recipient)) is not None:
         prop.params['PARTSTAT'] = [answer]
-  await items.store_message(session, inbox, contentlines.serialize(itip.message(view, 'REQUEST', utcnow())), uid, summary)
+  if not flooding:
+    await items.store_message(session, inbox, contentlines.serialize(itip.message(view, 'REQUEST', utcnow())), uid, summary, sender=sender)
   await _apply(session, sender, principal, uid, view, settings=settings)
   return status, answer
 
@@ -295,6 +301,7 @@ async def _apply(session: AsyncSession, sender: DavPrincipal, principal: DavPrin
   name = existing.name if existing is not None else f'{uuid.uuid4()}.ics'
   item = await items.store(session, calendar, name, contentlines.serialize(merged), seq=seq, settings=settings, existing=existing)
   item.schedule_tag = new_tag()
+  item.sender_id = sender.id
   await session.flush()
 
 
@@ -319,7 +326,7 @@ async def _automatic_answer(session: AsyncSession, principal: DavPrincipal, view
   calendar = await collections.default_calendar(session, principal)
   timezone = times.timezone_of(calendar.timezone if calendar is not None else None)
   try:
-    wanted = ical.instances(view, now, now + BOOKING_HORIZON, timezone=timezone)
+    wanted = await compute.run(ical.instances, view, now, now + BOOKING_HORIZON, timezone=timezone)
     if not wanted:
       return 'ACCEPTED'
     busy = await freebusy.busy_of(session, principal, wanted[0].start, max(item.end for item in wanted), exclude_uid=uid)
@@ -339,7 +346,9 @@ async def _deliver_cancel(session: AsyncSession, sender: DavPrincipal, recipient
     return
   event = ical.master_of(view)
   uid = event.value('UID')
-  await items.store_message(session, inbox, contentlines.serialize(itip.message(view, 'CANCEL', utcnow())), uid, event.value('SUMMARY'))
+  if not await quotas.is_flooding(session, sender, principal, settings):
+    message = contentlines.serialize(itip.message(view, 'CANCEL', utcnow()))
+    await items.store_message(session, inbox, message, uid, event.value('SUMMARY'), sender=sender)
   organizer = _organizer_of(sender)
   for item, calendar in await _objects_of(session, principal, uid):
     tree = ical.parse_tree(item.data)
@@ -376,7 +385,8 @@ async def _deliver_reply(session: AsyncSession, sender: DavPrincipal, address: s
     return result
   uid = ical.master_of(tree).value('UID')
   text = contentlines.serialize(itip.reply(tree, address, status, utcnow()))
-  await items.store_message(session, inbox, text, uid, ical.master_of(tree).value('SUMMARY'))
+  if not await quotas.is_flooding(session, sender, organizer, settings):
+    await items.store_message(session, inbox, text, uid, ical.master_of(tree).value('SUMMARY'), sender=sender)
   for item, calendar in await _objects_of(session, organizer, uid):
     target = ical.parse_tree(item.data)
     if item.schedule_tag is None or itip.role_of(target, _address(organizer) or '') != Role.ORGANIZER or not itip.apply_reply(target, address, status):

@@ -303,8 +303,8 @@ class FreeBusyOut(pydantic.BaseModel):
   busy: list[BusyOut]
 
 
-def _present(caller: Caller, item: Item, collection: Collection, mask: Privilege, key: str = '') -> EventOut:
-  view = event_service.view(caller, item, collection, mask, key)
+async def _present(caller: Caller, item: Item, collection: Collection, mask: Privilege, key: str = '') -> EventOut:
+  view = await event_service.view(caller, item, collection, mask, key)
   data = view.data
   can_write = bool(mask & Privilege.WRITE_CONTENT) and not view.reduced
   return EventOut(
@@ -468,7 +468,7 @@ async def create_event(body: EventCreate, request: fastapi.Request, session: DbS
     raise DavError(422, 'events are stored in calendars')
   editor = Editor(session, caller, collection, mask, app_state.settings(request).dav)
   item = await editor.create(body.data())
-  return _present(caller, _audited(request, item, collection), collection, mask)
+  return await _present(caller, _audited(request, item, collection), collection, mask)
 
 
 @router.get('/{item_id}')
@@ -484,7 +484,7 @@ async def get_event(item_id: uuid.UUID, session: DbSession, caller: CurrentCalle
   Returns:
     The event.
   """
-  return _present(caller, *await item_of(session, caller, item_id, CollectionKind.CALENDAR), key)
+  return await _present(caller, *await item_of(session, caller, item_id, CollectionKind.CALENDAR), key)
 
 
 @router.put('/{item_id}')
@@ -507,7 +507,7 @@ async def update_event(
   item, collection, mask = await item_of(session, caller, item_id, CollectionKind.CALENDAR)
   editor = Editor(session, caller, collection, mask, app_state.settings(request).dav)
   changed = await editor.update(_audited(request, item, collection), body.data(), key=key, etag=body.etag)
-  return _present(caller, changed, collection, mask, key)
+  return await _present(caller, changed, collection, mask, key)
 
 
 @router.delete('/{item_id}', status_code=204)
@@ -551,4 +551,4 @@ async def answer_event(item_id: uuid.UUID, body: AnswerIn, request: fastapi.Requ
   item, collection, mask = await item_of(session, caller, item_id, CollectionKind.CALENDAR)
   editor = Editor(session, caller, collection, mask, app_state.settings(request).dav)
   changed = await editor.answer(_audited(request, item, collection), body.status, key=body.key)
-  return _present(caller, changed, collection, mask, body.key)
+  return await _present(caller, changed, collection, mask, body.key)

@@ -14,7 +14,7 @@ from backend.db.base import utcnow
 from backend.db.models import Collection, CollectionKind, Item
 from backend.ical import contentlines, times, vcard
 from backend.ical.contentlines import Component, Prop
-from backend.services import items
+from backend.services import items, quotas
 from backend.settings import DavSettings
 
 NEW_CARD_VERSION = '3.0'  # the version every client understands
@@ -278,11 +278,12 @@ async def save(
   if collection.kind != CollectionKind.ADDRESSBOOK or not mask & (Privilege.WRITE_CONTENT if item is not None else Privilege.BIND):
     raise DavError(403, 'you cannot change this address book')
   seq = await items.lock_collection(session, collection)
+  usage = await quotas.usage(session, collection.owner_id, settings)
   if item is None:
     uid = str(uuid.uuid4())
     card = Component('VCARD', [Prop('VERSION', NEW_CARD_VERSION), Prop('UID', uid)])
     write(card, data)
-    return await items.store(session, collection, f'{uid}.vcf', contentlines.serialize(card), seq=seq, settings=settings, existing=None)
+    return await items.store(session, collection, f'{uid}.vcf', contentlines.serialize(card), seq=seq, settings=settings, existing=None, usage=usage)
   current = await items.find(session, collection, item.name)
   if current is None:
     raise DavError(404, 'the contact was deleted meanwhile')
@@ -290,4 +291,4 @@ async def save(
     raise DavError(412, 'the contact was changed meanwhile; reload it')
   card = vcard.parse_card(current.data)
   write(card, data)
-  return await items.store(session, collection, current.name, contentlines.serialize(card), seq=seq, settings=settings, existing=current)
+  return await items.store(session, collection, current.name, contentlines.serialize(card), seq=seq, settings=settings, existing=current, usage=usage)

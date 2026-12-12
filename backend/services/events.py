@@ -20,7 +20,7 @@ from backend.ical import calendar as ical
 from backend.ical import contentlines, itip, retrieval, times
 from backend.ical.contentlines import Component, Prop
 from backend.ical.freebusy import PRODID
-from backend.services import access, items, principals, scheduling
+from backend.services import access, compute, items, principals, scheduling
 from backend.services.access import Caller
 from backend.services.freebusy import in_range
 from backend.settings import DavSettings
@@ -312,6 +312,21 @@ def _owner_address(collection: Collection) -> str:
   return f'mailto:{collection.owner.email}' if collection.owner.email is not None else ''
 
 
+def _calculated(
+  texts: list[str], start: dt.datetime, end: dt.datetime, *, details: bool, timezone: dt.tzinfo, limit: int
+) -> list[tuple[Component, bool, list[ical.Instance]]]:
+  # of every object what the caller may see, whether something is hidden, and its instances in the window
+  result = []
+  for text in texts:
+    tree = ical.parse_tree(text)
+    reduced = not details and retrieval.is_private(tree)
+    if reduced:
+      tree = retrieval.hide_details(tree)
+    # one very dense series (perhaps from an invitation) must not make the whole view fail
+    result.append((tree, reduced, ical.instances(tree, start, end, timezone=timezone, limit=limit, cut=True)))
+  return result
+
+
 async def occurrences(
   session: AsyncSession, caller: Caller, calendars: list[tuple[Collection, Privilege]], start: dt.datetime, end: dt.datetime, *, limit: int
 ) -> list[Occurrence]:
@@ -339,21 +354,17 @@ async def occurrences(
     timezone = times.timezone_of(collection.timezone)
     address = _owner_address(collection)
     query = sa.select(Item).where(Item.collection_id == collection.id, Item.component == 'VEVENT', in_range(start, end))
-    for item in (await session.scalars(query)).all():
-      tree = ical.parse_tree(item.data)
-      reduced = not details and retrieval.is_private(tree)
-      if reduced:
-        tree = retrieval.hide_details(tree)
+    rows = (await session.scalars(query)).all()
+    calculated = await compute.run(_calculated, [item.data for item in rows], start, end, details=details, timezone=timezone, limit=limit)
+    for item, (tree, reduced, found) in zip(rows, calculated, strict=True):
       role = itip.role_of(tree, address)
-      # one very dense series (perhaps from an invitation) must not make the whole view fail
-      found = ical.instances(tree, start, end, timezone=timezone, limit=limit, cut=True)
       for instance in found:
         answer = _answer_of(itip.attendee(instance.source, address)) if role == itip.Role.ATTENDEE else None
         result.append(Occurrence(item, collection, instance, key_of(tree, instance.recurrence_id), reduced, answer, role))
   return sorted(result, key=lambda row: (row.instance.start, row.instance.end, row.item.summary))
 
 
-def view(caller: Caller, item: Item, collection: Collection, mask: Privilege, key: str = '') -> EventView:
+async def view(caller: Caller, item: Item, collection: Collection, mask: Privilege, key: str = '') -> EventView:
   """An event for the editor.
 
   Args:
@@ -370,7 +381,7 @@ def view(caller: Caller, item: Item, collection: Collection, mask: Privilege, ke
   reduced = not access.sees_details(caller, collection, mask) and retrieval.is_private(tree)
   if reduced:
     tree = retrieval.hide_details(tree)
-  component = _component(tree, key)
+  component = await compute.run(_component, tree, key)
   organizer = component.get('ORGANIZER')
   address = _owner_address(collection)
   role = itip.role_of(tree, address)
@@ -663,7 +674,7 @@ class Editor:
     address = _owner_address(self.collection)
     if itip.role_of(tree, address) != itip.Role.ATTENDEE:
       raise DavError(409, 'the owner of this calendar is not invited to this event')
-    targets = [_component(tree, key)] if key else ical.main_components(tree)
+    targets = [await compute.run(_component, tree, key)] if key else ical.main_components(tree)
     for component in targets:
       own = itip.attendee(component, address)
       if own is not None:

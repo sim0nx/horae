@@ -24,7 +24,7 @@ from backend.db.engine import DbSession
 from backend.db.models import Binding, Collection, CollectionKind, DavPrincipal, Item
 from backend.ical import calendar as ical
 from backend.ical import contentlines, retrieval, times
-from backend.services import access, collections, free_busy_links, items, scheduling, transfer
+from backend.services import access, collections, free_busy_links, items, quotas, scheduling, transfer
 from backend.services import principals as principal_service
 from backend.services.access import Caller
 
@@ -345,6 +345,7 @@ async def create_collection(
   owner = await principal_service.get(session, body.owner_id) if body.owner_id is not None else caller.principal
   if not manages(principal, owner) and not await access.privileges_on_owner(session, caller, owner) & Privilege.BIND:
     raise DavError(403, 'permission denied')
+  await quotas.check_collections(session, owner, app_state.settings(request).dav)
   row = await collections.create(
     session,
     owner,
@@ -487,7 +488,8 @@ async def put_collection_grant(
   grant = await apply_grant(session, row, body)
   if grant.grantee is not None and grant.grantee.id != row.owner_id and body.level != AccessLevel.FREE_BUSY:
     grantee = await principal_service.get(session, grant.grantee.id)
-    if grantee.group_id is None:  # members of a group choose themselves
+    # members of a group choose themselves; with very many shared collections, everybody does
+    if grantee.group_id is None and await quotas.may_bind(session, grantee, app_state.settings(request).dav):
       await collections.bind(session, grantee, row)
   return grant
 
@@ -526,6 +528,7 @@ async def put_binding(
     The collection.
   """
   row, _mask = await collection_of(session, caller, collection_id, Privilege.READ)
+  await quotas.check_bindings(session, caller.principal, app_state.settings(request).dav)
   await collections.bind(session, caller.principal, _audited(request, row))
   return (await present(session, caller, principal, [row]))[0]
 
@@ -656,6 +659,7 @@ async def import_collection(collection_id: uuid.UUID, request: fastapi.Request, 
   parts = transfer.split(row, text)
   settings = app_state.settings(request).dav
   seq = await items.lock_collection(session, row)
+  usage = await quotas.usage(session, row.owner_id, settings)
   existing = {item.uid: item for item in (await session.scalars(sa.select(Item).where(Item.collection_id == row.id))).all()}
   suffix = 'vcf' if row.kind == CollectionKind.ADDRESSBOOK else 'ics'
   result = ImportResult(created=0, updated=0, failed=0, problems=[])
@@ -667,7 +671,7 @@ async def import_collection(collection_id: uuid.UUID, request: fastapi.Request, 
     try:
       async with session.begin_nested():
         stored = await items.store(
-          session, row, known.name if known is not None else f'{uuid.uuid4()}.{suffix}', part.data, seq=seq, settings=settings, existing=known
+          session, row, known.name if known is not None else f'{uuid.uuid4()}.{suffix}', part.data, seq=seq, settings=settings, existing=known, usage=usage
         )
     except DavError as exc:
       result.failed += 1

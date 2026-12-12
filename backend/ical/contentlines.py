@@ -286,7 +286,10 @@ def format_prop(prop: Prop) -> str:
   """
   params = ''.join(f';{name}={",".join(_format_param(value) for value in values)}' for name, values in prop.params.items())
   group = f'{prop.group}.' if prop.group is not None else ''
-  return _fold(f'{group}{prop.name}{params}:{prop.value}')
+  line = f'{group}{prop.name}{params}:{prop.value}'
+  if '\n' in line or '\r' in line:  # would start another property; a line break in a text is written as \\n
+    line = line.replace('\r', '').replace('\n', '')
+  return _fold(line)
 
 
 def serialize(component: Component) -> str:

@@ -48,6 +48,12 @@ dav:
   max_instances: 3000
   max_multiget: 5000
   max_results: 10000
+  # limits per owner: calendars and address books, objects in all of them, and their size
+  max_collections: 200
+  max_objects: 100000
+  max_storage_mb: 1024
+  # invitations and answers from one person to another
+  max_messages_per_day: 200
   lock_timeout_seconds: 3600
   # clients that did not sync for longer load everything again
   sync_history_days: 180
@@ -87,8 +93,9 @@ oidc:
   roles_claim: groups
   # new accounts may be used at once; otherwise an admin activates them
   auto_activate: false
-  # link to an existing account with the same, verified e-mail; only for a provider you fully trust
-  link_verified_email: true
+  # link to an existing account with the same, verified e-mail; only for a provider you fully trust: whoever controls
+  # e-mail addresses there can take over accounts here, admins included. Without it, users link their account themselves
+  link_verified_email: false
   display_name: Single sign-on
 
 limits:

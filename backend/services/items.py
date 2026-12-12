@@ -15,12 +15,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.dav.errors import DavError, calendar_condition, card_condition
 from backend.dav.xml import cal, card, dav, href
 from backend.db.base import utcnow
-from backend.db.models import Collection, CollectionKind, DeadProperty, Item, Lock, Tombstone
+from backend.db.models import Collection, CollectionKind, DavPrincipal, DeadProperty, Item, Lock, Tombstone
 from backend.ical import calendar as ical
 from backend.ical import vcard
+from backend.services import compute, quotas
 from backend.settings import DavSettings
 
 MAX_ITEM_NAME_LENGTH = 255
+MAX_MESSAGES = 1000
 
 
 def etag_of(data: str) -> str:
@@ -88,9 +90,9 @@ def member_name(name: str) -> str:
   return name
 
 
-def _validate_calendar(collection: Collection, data: str, settings: DavSettings) -> ical.CalendarObject:
+async def _validate_calendar(collection: Collection, data: str, settings: DavSettings) -> ical.CalendarObject:
   try:
-    found = ical.validate(data, max_attendees=settings.max_attendees)
+    found = await compute.run(ical.validate, data, max_attendees=settings.max_attendees)
   except ical.InvalidCalendarError as exc:
     raise calendar_condition(exc.precondition, str(exc)) from exc
   if collection.kind == CollectionKind.CALENDAR and found.component not in collection.components:
@@ -123,7 +125,16 @@ async def ensure_uid_free(session: AsyncSession, collection: Collection, uid: st
 
 
 async def store(
-  session: AsyncSession, collection: Collection, name: str, data: str, *, seq: int, settings: DavSettings, existing: Item | None, url: str = ''
+  session: AsyncSession,
+  collection: Collection,
+  name: str,
+  data: str,
+  *,
+  seq: int,
+  settings: DavSettings,
+  existing: Item | None,
+  url: str = '',
+  usage: quotas.Usage | None = None,
 ) -> Item:
   """Validate and write an object; the caller holds the collection lock.
 
@@ -136,6 +147,7 @@ async def store(
     settings: DAV settings (limits).
     existing: The object being replaced.
     url: URL of the collection, for conflict messages.
+    usage: What the owner stores, to enforce the limits; None = no limits (imports by the operator, scheduling).
 
   Returns:
     The stored object.
@@ -158,9 +170,11 @@ async def store(
       raise card_condition('valid-address-data', str(exc)) from exc
     uid, component, summary = address.uid, 'VCARD', address.summary
   else:
-    event = _validate_calendar(collection, data, settings)
+    event = await _validate_calendar(collection, data, settings)
     uid, component, summary, first_start, last_end = event.uid, event.component, event.summary, event.first_start, event.last_end
   await ensure_uid_free(session, collection, uid, existing, url=url)
+  if usage is not None:
+    usage.add(objects=1 if existing is None else 0, size=size - (existing.size if existing is not None else 0))
 
   item = existing
   if item is None:
@@ -169,14 +183,14 @@ async def store(
     session.add(item)
   item.uid, item.component, item.summary = uid, component, summary
   item.first_start, item.last_end = first_start, last_end
-  item.data, item.etag, item.seq = data, etag_of(data), seq
+  item.data, item.size, item.etag, item.seq = data, size, etag_of(data), seq
   item.updated_at = utcnow()
   await session.flush()
   return item
 
 
-async def store_message(session: AsyncSession, inbox: Collection, data: str, uid: str, summary: str) -> Item:
-  """Put a scheduling message into an inbox (several messages may have the same UID).
+async def store_message(session: AsyncSession, inbox: Collection, data: str, uid: str, summary: str, *, sender: DavPrincipal) -> Item:
+  """Put a scheduling message into an inbox (several messages may have the same UID); the oldest ones make room.
 
   Args:
     session: The database session.
@@ -184,6 +198,7 @@ async def store_message(session: AsyncSession, inbox: Collection, data: str, uid
     data: The iTIP message.
     uid: UID of the event.
     summary: Summary of the event.
+    sender: Who sends it.
 
   Returns:
     The stored message.
@@ -195,12 +210,18 @@ async def store_message(session: AsyncSession, inbox: Collection, data: str, uid
     uid=uid,
     component='VEVENT',
     data=data,
+    size=len(data.encode()),
+    sender_id=sender.id,
     etag=etag_of(data),
     summary=summary[:500],
     seq=seq,
   )
   session.add(item)
   await session.flush()
+  # many clients never delete messages; what they are about is in the calendar
+  old = sa.select(Item).where(Item.collection_id == inbox.id).order_by(Item.seq.desc()).offset(MAX_MESSAGES)
+  for message in (await session.scalars(old)).all():
+    await delete(session, inbox, message, seq=seq)
   return item
 
 

@@ -1,0 +1,49 @@
+# Standards
+
+## Implemented
+
+| Standard | What |
+|---|---|
+| RFC 4918 | WebDAV class 1, 2 and 3, with locks |
+| RFC 3744, 5397 | access control lists and `current-user-principal` |
+| RFC 4791 | CalDAV: collections, `calendar-query`, `calendar-multiget`, `free-busy-query`, expansion of recurring events |
+| RFC 6638 | scheduling: inbox, outbox, automatic delivery and answers between users of this server |
+| RFC 6352 | CardDAV: `addressbook-query`, `addressbook-multiget` |
+| RFC 6578 | `sync-collection` |
+| RFC 5689 | extended `MKCOL` |
+| RFC 5842 | `BIND` and `UNBIND`, for shared collections |
+| RFC 5995 | `POST` to add members |
+| RFC 7240, 8144 | `Prefer: return=minimal` and `return=representation` |
+| RFC 7809 | `CALDAV:timezone-id` |
+| RFC 6764 | `/.well-known/caldav` and `/.well-known/carddav` |
+| RFC 5545, 5546, 6868 | iCalendar, iTIP, parameter encoding |
+| RFC 2426, 6350 | vCard 3.0 and 4.0 |
+| in common use | `getctag`, calendar colour and order |
+
+What a client stores is returned byte for byte, with one exception: if an event uses a well-known time zone without
+defining it, horae adds the definition RFC 5545 demands (and then returns no `ETag`, as RFC 4791 §5.3.4 asks).
+
+## How it is tested
+
+Besides its own tests, every change is tested end to end with [python-caldav](https://github.com/python-caldav/caldav)
+and with [caldav-server-tester](https://github.com/python-caldav/caldav-server-tester); `tests/conformance.py` explains
+every point where the latter reports something else than full support. The WebDAV suite litmus cannot be used: it needs
+plain folders with arbitrary files, which a calendar server must refuse.
+
+## Deliberately different
+
+- `PROPFIND` with `Depth: infinity` is refused (RFC 4918 §9.1 allows this).
+- Every request needs an account, also `OPTIONS`. `DAV:all` and `DAV:unauthenticated` are refused in access control
+  lists (`DAV:allowed-principal`).
+- Plain collections cannot be created: a collection is a calendar or an address book.
+- Access is only ever granted, never denied; `invert` is refused, as `DAV:grant-only` and `DAV:no-invert` announce.
+- Private entries are shown to others as "Busy" instead of being hidden.
+
+## Not implemented
+
+- Invitations by e-mail (iMIP, RFC 6047) and between servers. Attendees without an account on this server get the
+  schedule status 5.3 and no message.
+- Attachments managed by the server (RFC 8607); inline attachments and links work.
+- WebDAV-Push, `VAVAILABILITY` (RFC 7953), jCal and jCard, time zones by reference (RFC 7808).
+- Subscriptions to calendars elsewhere, LDAP, the `calendar-proxy` extension.
+- Tasks are synchronised between applications but not shown in the web interface.

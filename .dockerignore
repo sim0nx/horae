@@ -1,0 +1,13 @@
+# allow-list: only what the image needs (no data/, config.yaml, .env, node_modules, caches)
+*
+!Dockerfile
+!pyproject.toml
+!uv.lock
+!README.md
+!alembic.ini
+!alembic/
+!backend/
+!frontend/dist/
+!deploy/container/entrypoint.sh
+**/__pycache__
+**/*.pyc

@@ -1,0 +1,40 @@
+name: Set up horae
+description: Python 3.13 with the latest uv and the locked dependencies; optionally Node with the frontend dependencies.
+
+inputs:
+  node:
+    description: Also install Node (frontend/.node-version) and the frontend dependencies.
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v7
+      with:
+        python-version: '3.13'
+
+    - name: Install uv (latest)
+      shell: bash
+      run: python -m pip install --upgrade uv
+
+    - name: Install Python dependencies
+      shell: bash
+      run: uv sync --locked
+
+    - name: Cache Node
+      if: inputs.node == 'true'
+      id: node-cache
+      uses: actions/cache@v6
+      with:
+        path: frontend/node_venv
+        key: node-${{ runner.os }}-${{ hashFiles('frontend/.node-version') }}
+
+    - name: Install Node
+      if: inputs.node == 'true' && steps.node-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: frontend/scripts/setup-node.sh
+
+    - name: Install frontend dependencies
+      if: inputs.node == 'true'
+      shell: bash
+      run: frontend/scripts/npm.sh ci

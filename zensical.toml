@@ -1,0 +1,19 @@
+[project]
+site_name = "horae"
+site_description = "CalDAV and CardDAV server"
+docs_dir = "docs"
+site_dir = "site"
+nav = [
+  { "Overview" = "index.md" },
+  { "Installation" = [
+    { "Container" = "install/container.md" },
+    { "Host" = "install/host.md" },
+    { "Reverse proxy" = "install/reverse-proxy.md" },
+  ] },
+  { "Configuration" = "configuration.md" },
+  { "Clients" = "clients.md" },
+  { "Access" = "access.md" },
+  { "Operations" = "operations.md" },
+  { "Standards" = "standards.md" },
+  { "Coming from DAViCal" = "davical.md" },
+]

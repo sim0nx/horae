@@ -1,0 +1,37 @@
+# docker compose: horae with PostgreSQL. Copy to compose.yaml, copy horae.env_sample to horae.env (mode 0600), fill in the
+# master key, and put POSTGRES_PASSWORD=... into .env (mode 0600).
+# Without PostgreSQL: drop `db`, `depends_on` and HORAE_DATABASE__URL; the SQLite database is then in the volume `data`.
+services:
+  horae:
+    build: ../..
+    image: horae:latest
+    restart: unless-stopped
+    env_file: horae.env
+    environment:
+      HORAE_DATABASE__URL: postgresql://horae:${POSTGRES_PASSWORD:?set it in .env}@db/horae
+    # only reachable from the host; a reverse proxy with TLS forwards to it
+    ports: ['127.0.0.1:8000:8000']
+    volumes: ['data:/app/data']
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: docker.io/library/postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: horae
+      POSTGRES_DB: horae
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+    volumes: ['db:/var/lib/postgresql']
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U horae]
+      interval: 10s
+
+volumes:
+  data:
+  db:

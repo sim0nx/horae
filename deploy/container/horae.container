@@ -1,0 +1,33 @@
+# Rootless podman quadlet for horae. Setup as the service user: docs/install/container.md
+# Logs (including the migration steps of every start): journalctl --user -u horae
+
+[Unit]
+Description=horae CalDAV/CardDAV server (container)
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+Image=localhost/horae:latest
+ContainerName=horae
+# the service user owns ~/horae/data on the host; inside the container it is horae (uid/gid 10001)
+UserNS=keep-id:uid=10001,gid=10001
+# :z (shared label), not :Z: the job container uses the same folder while this one runs
+Volume=%h/horae/data:/app/data:z
+EnvironmentFile=%h/horae/horae.env
+# only reachable from the host; its reverse proxy forwards to it
+PublishPort=127.0.0.1:8000:8000
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+# podman's default image format drops the HEALTHCHECK of the Dockerfile, so it is repeated here
+HealthCmd=python3 -c "import urllib.request as r; r.build_opener(r.ProxyHandler({})).open('http://127.0.0.1:8000/healthz', timeout=4)"
+HealthInterval=30s
+HealthStartPeriod=30s
+
+[Service]
+Restart=always
+# a start may migrate a large database
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

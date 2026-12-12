@@ -1,0 +1,117 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# The tools run directly (prek is for local runs); the jobs run in parallel and a failure names its area.
+jobs:
+  python-lint:
+    name: Python lint and types
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Whitespace and conflict markers
+        run: git diff --check "$(git hash-object -t tree /dev/null)" HEAD -- . ':!frontend/dist' ':!frontend/src/api/schema.d.ts'
+      - name: ruff check
+        run: uv run ruff check
+      - name: ruff format
+        run: uv run ruff format --check
+      - name: pydoclint
+        run: uv run pydoclint backend
+      - name: ty
+        run: uv run ty check
+      - name: uv.lock up to date
+        run: uv lock --check
+
+  python-tests:
+    name: Python tests (SQLite and PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HORAE_TEST_DATABASE_URL: postgresql://horae:horae@127.0.0.1:5433/horae
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: PostgreSQL
+        run: docker compose up -d --wait testdb
+      - name: pytest
+        run: uv run pytest --durations=10
+
+  e2e:
+    name: CalDAV client and conformance
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      HORAE_TEST_DATABASE_URL: postgresql://horae:horae@127.0.0.1:5433/horae
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: PostgreSQL
+        run: docker compose up -d --wait testdb
+      # the real server (scripts/serve.sh) used by python-caldav
+      - name: pytest -m e2e
+        run: uv run pytest -m e2e
+      # an AGPL program, run by uvx in an environment of its own; it is no dependency of horae
+      - name: caldav-server-tester
+        run: uv run python -m tests.conformance
+
+  frontend:
+    name: Frontend lint, types and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          node: 'true'
+      - name: vue-tsc
+        run: frontend/scripts/npm.sh run type-check
+      - name: eslint
+        run: frontend/scripts/npm.sh run lint
+      - name: prettier
+        run: frontend/scripts/npm.sh run format:check
+      - name: texts
+        run: frontend/scripts/npm.sh run i18n:check
+      - name: vitest
+        run: frontend/scripts/npm.sh run test
+
+  frontend-build:
+    name: API types and committed build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          node: 'true'
+      - name: API types up to date
+        run: frontend/scripts/npm.sh run api:check
+      - name: Build
+        run: frontend/scripts/npm.sh run build
+      # frontend/dist is committed and must match a fresh build
+      - name: frontend/dist matches the build
+        run: |
+          git diff --stat --exit-code -- frontend/dist
+          untracked=$(git ls-files --others --exclude-standard frontend/dist)
+          if [ -n "$untracked" ]; then echo "not committed:"; echo "$untracked"; exit 1; fi

@@ -1,0 +1,123 @@
+# See https://pre-commit.com for more information
+# See https://pre-commit.com/hooks.html for more hooks
+default_language_version:
+  python: ">=3.13"
+
+repos:
+  - repo: builtin
+    hooks:
+      - id: check-added-large-files
+        args: ['--maxkb=750']
+        exclude: ^(uv\.lock|frontend/package-lock\.json|frontend/dist/)
+      - id: end-of-file-fixer
+        exclude: ^frontend/(dist/|src/api/schema\.d\.ts$)
+      - id: trailing-whitespace
+        exclude: ^frontend/(dist/|src/api/schema\.d\.ts$)
+        args: [--markdown-linebreak-ext=md]
+      - id: fix-byte-order-marker
+      - id: check-json
+      - id: check-toml
+      - id: check-yaml
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      - id: check-symlinks
+      - id: check-merge-conflict
+      - id: check-executables-have-shebangs
+
+  - repo: local
+    hooks:
+      - id: local-ruff-check
+        name: ruff check
+        entry: uv run ruff check --force-exclude --fix --exit-non-zero-on-fix
+        require_serial: true
+        language: unsupported
+        types: [python]
+
+      - id: local-ruff-format
+        name: ruff format
+        entry: uv run ruff format --force-exclude --exit-non-zero-on-format
+        require_serial: true
+        language: unsupported
+        types: [python]
+
+      - id: local-pydoclint
+        name: pydoclint
+        entry: uv run pydoclint
+        require_serial: true
+        language: unsupported
+        types: [python]
+        files: ^backend/
+
+      - id: local-ty
+        name: ty check
+        entry: uv run ty check
+        require_serial: true
+        language: unsupported
+        pass_filenames: false
+        types: [python]
+
+      - id: local-pytest
+        name: pytest
+        entry: uv run pytest -q
+        require_serial: true
+        language: unsupported
+        pass_filenames: false
+        files: ^(backend/|tests/|alembic/|config\.yaml_sample$|pyproject\.toml$|uv\.lock$)
+
+      - id: uv-lock
+        name: uv.lock up to date
+        entry: uv lock --check
+        language: unsupported
+        pass_filenames: false
+        files: ^(pyproject\.toml|uv\.lock)$
+
+      # Frontend (frontend/, Node from frontend/node_venv). They check the whole frontend, not single files.
+      - id: frontend-type-check
+        name: frontend vue-tsc
+        entry: frontend/scripts/npm.sh run --silent type-check
+        language: unsupported
+        pass_filenames: false
+        files: ^frontend/(src/|.*\.(ts|json)$)
+
+      - id: frontend-eslint
+        name: frontend eslint
+        entry: frontend/scripts/npm.sh run --silent lint
+        language: unsupported
+        pass_filenames: false
+        files: ^frontend/.*\.(ts|mts|vue)$
+
+      - id: frontend-prettier
+        name: frontend prettier
+        entry: frontend/scripts/npm.sh run --silent format:check
+        language: unsupported
+        pass_filenames: false
+        files: ^frontend/
+
+      - id: frontend-texts
+        name: frontend texts
+        entry: frontend/scripts/npm.sh run --silent i18n:check
+        language: unsupported
+        pass_filenames: false
+        files: ^frontend/(src/|scripts/check-i18n\.ts$)
+
+      - id: frontend-api-types
+        name: frontend API types up to date
+        entry: frontend/scripts/npm.sh run --silent api:check
+        language: unsupported
+        pass_filenames: false
+        files: ^(backend/.*\.py|frontend/src/api/schema\.d\.ts|frontend/scripts/generate-api\.ts)$
+
+      - id: frontend-test
+        name: frontend vitest
+        entry: frontend/scripts/npm.sh run --silent test
+        language: unsupported
+        pass_filenames: false
+        files: ^frontend/(src/|tests/|.*\.(ts|json)$)
+
+      # Rebuilds the committed frontend/dist; fails when the build changed it, so the new dist gets staged.
+      - id: frontend-build
+        name: frontend build (committed dist/)
+        entry: bash -c 'frontend/scripts/npm.sh run --silent build >/dev/null && git diff --quiet --exit-code -- frontend/dist && test -z "$(git ls-files --others --exclude-standard frontend/dist)"'
+        language: unsupported
+        pass_filenames: false
+        files: ^frontend/(src/|index\.html$|.*\.(ts|json)$|dist/)

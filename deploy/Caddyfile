@@ -1,0 +1,16 @@
+# Caddy in front of horae (automatic TLS, Unix socket upstream).
+# The caddy user must be in the group horae to use the socket (mode 0660):  usermod -aG horae caddy
+# Container instead of the host service: `reverse_proxy 127.0.0.1:8000`.
+
+horae.example.org {
+  # HSTS is the proxy's job; the app sends all other security headers itself
+  header Strict-Transport-Security "max-age=63072000; includeSubDomains"
+
+  # not below limits.max_import_mb (the app enforces its limits too)
+  request_body {
+    max_size 33MiB
+  }
+
+  # Caddy replaces X-Forwarded-For/-Proto sent by the client, so the app sees the real address
+  reverse_proxy unix//run/horae/socket
+}

@@ -1,0 +1,41 @@
+# Configuration
+
+Settings come from `config.yaml` in the project folder (or the file named by `HORAE_CONFIG_FILE`) and from the
+environment, which wins. `config.yaml_sample` lists all of them with their defaults.
+
+In the environment a setting is `HORAE_<SECTION>__<KEY>`, with two underscores between section and key. Lists are
+comma-separated:
+
+```bash
+HORAE_SERVER__PUBLIC_URL=https://horae.example.org
+HORAE_SERVER__TRUSTED_PROXIES=127.0.0.1,10.0.0.5
+```
+
+An unknown key inside a section stops the start, so typing mistakes do not go unnoticed. Only `security.master_key` is
+required.
+
+## Database
+
+SQLite is the default and fine for small installations. For many users or several workers use PostgreSQL:
+`database.url: postgresql://horae:<password>@db.example.org/horae`. The driver comes with the extra `postgresql`
+(`uv sync --extra postgresql`); the container image has it. horae is tested with PostgreSQL 18.
+
+## The DAV server
+
+| Setting | Meaning |
+|---|---|
+| `dav.allow_account_password` | Applications may use the account password. Off by default: they use [app passwords](access.md#app-passwords). Never accepted for accounts with a second factor. |
+| `dav.auto_schedule` | Invitations and answers are delivered between people, rooms and resources on this server. |
+| `dav.admin_content_access` | Administrators see and change everything in every calendar, as in DAViCal. Off by default. |
+| `dav.public_free_busy` | Owners may switch on a secret address that shows the [busy times](access.md#busy-times-without-an-account) of a calendar without an account. Off by default. |
+| `dav.default_calendar`, `dav.default_addressbook` | What new accounts start with; empty for nothing. |
+| `dav.sync_history_days` | How long deletions are remembered. A client that was away longer loads everything again. |
+| `dav.max_*` | Limits, also reported to clients. |
+
+## Single sign-on
+
+`oidc` connects an OpenID Connect provider. Register the redirect address
+`https://horae.example.org/api/v1/auth/oidc/callback` there. Which groups get which roles is set in the web interface
+under Settings.
+
+Applications on phones and computers cannot use single sign-on; they use app passwords.

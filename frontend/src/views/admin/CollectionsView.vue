@@ -1,0 +1,86 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+import { api, errorMessage } from '@/api/client'
+import type { CollectionPage } from '@/api/types'
+import PageHeader from '@/components/PageHeader.vue'
+import { useFormat } from '@/composables/format'
+import { useNotifyStore } from '@/stores/notify'
+
+/** Every calendar and address book: settings and sharing, not what is in them. */
+const { t } = useI18n()
+const notify = useNotifyStore()
+const { number, dateTime } = useFormat()
+
+const query = ref('')
+const page = ref(1)
+const size = ref(25)
+const result = ref<CollectionPage>({ items: [], total: 0 })
+const loading = ref(false)
+
+const headers = computed(() =>
+  (
+    [
+      ['owner', t('collections.owner')],
+      ['display_name', t('collections.name')],
+      ['kind', t('collections.kind')],
+      ['items', t('collections.size')],
+      ['updated_at', t('collections.updated')],
+    ] as const
+  ).map(([key, title]) => ({ key, title, sortable: false, align: key === 'items' ? ('end' as const) : ('start' as const) })),
+)
+
+let latest = 0
+async function load(): Promise<void> {
+  const request = ++latest
+  loading.value = true
+  try {
+    const found = await api.get<CollectionPage>('/collections/all', {
+      query: { q: query.value.trim(), offset: (page.value - 1) * size.value, limit: size.value },
+    })
+    if (request === latest) result.value = found
+  } catch (err) {
+    notify.error(errorMessage(err))
+  } finally {
+    if (request === latest) loading.value = false
+  }
+}
+watch([page, size], load, { immediate: true })
+let timer: ReturnType<typeof setTimeout> | undefined
+watch(query, () => {
+  clearTimeout(timer)
+  timer = setTimeout(() => {
+    if (page.value === 1) void load()
+    else page.value = 1
+  }, 250)
+})
+</script>
+
+<template>
+  <page-header :title="t('admin.collections.title')" :subtitle="t('admin.collections.subtitle')" />
+  <v-text-field v-model="query" :label="t('admin.search')" class="mb-2" style="max-width: 420px" />
+  <v-card>
+    <v-data-table-server
+      v-model:page="page"
+      v-model:items-per-page="size"
+      :headers="headers"
+      :items="result.items"
+      :items-length="result.total"
+      :loading="loading"
+      item-value="id"
+    >
+      <template #[`item.owner`]="{ item }"
+        >{{ item.owner.display_name }} <span class="text-medium-emphasis text-caption">{{ t(`principals.kinds.${item.owner.kind}`) }}</span></template
+      >
+      <template #[`item.display_name`]="{ item }"
+        ><router-link :to="{ name: 'collection', params: { id: item.id } }">{{ item.display_name }}</router-link></template
+      >
+      <template #[`item.kind`]="{ item }">{{ t(`collections.kinds.${item.kind}`) }}</template>
+      <template #[`item.items`]="{ item }"
+        ><span class="mono">{{ number(item.items) }}</span></template
+      >
+      <template #[`item.updated_at`]="{ item }">{{ dateTime(item.updated_at) }}</template>
+    </v-data-table-server>
+  </v-card>
+</template>

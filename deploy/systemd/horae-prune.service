@@ -1,0 +1,33 @@
+# Delete old audit events and sync history, expired sessions and locks. Started by horae-prune.timer.
+# By hand: systemctl start horae-prune.service; output: journalctl -u horae-prune.service
+
+[Unit]
+Description=horae: delete old history and expired rows
+After=horae.service
+
+[Service]
+Type=oneshot
+User=horae
+Group=horae
+UMask=0027
+WorkingDirectory=/opt/horae
+# the same settings as horae.service
+# EnvironmentFile=/etc/horae/env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/horae/.venv/bin/horae prune
+
+ReadOnlyPaths=/
+ReadWritePaths=/opt/horae/data
+PrivateTmp=true
+PrivateDevices=true
+PrivateUsers=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=tmpfs
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+NoNewPrivileges=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service

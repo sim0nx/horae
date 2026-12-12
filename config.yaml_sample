@@ -1,0 +1,104 @@
+# horae configuration. Copy to config.yaml (mode 0600: it holds the master key) and adapt.
+# Every setting can also come from the environment, which wins: HORAE_<SECTION>__<KEY>, e.g. HORAE_SERVER__PUBLIC_URL;
+# lists are then comma-separated. Another file: HORAE_CONFIG_FILE=/path/to/config.yaml
+# Values shown are the defaults unless marked "example". Explanations: docs/configuration.md
+
+security:
+  # required: the output of `horae master-key generate`. Encrypts TOTP secrets in the database; back it up separately
+  master_key: null
+
+database:
+  # SQLite relative to the project folder, or postgresql://horae:<password>@db.example.org/horae
+  url: sqlite:///data/horae.db
+  # SQLite only: how often a worker looks for settings changed in the web UI (PostgreSQL notifies at once)
+  settings_check_seconds: 1800
+
+server:
+  # example: the address users see; needed behind a reverse proxy
+  public_url: https://horae.example.org
+  # example: where the web UI is served from; changes from other origins are refused
+  allowed_origins: [https://horae.example.org]
+  # proxies whose X-Forwarded-* headers are trusted (addresses or networks)
+  trusted_proxies: [127.0.0.1]
+  # connections over the Unix socket come from the proxy
+  trust_unix_socket: true
+  # processes started by scripts/serve.sh and the container
+  workers: 4
+  # API documentation at /api/docs; not in production
+  debug: false
+
+dav:
+  # shown by clients that ask for the password
+  realm: horae
+  # accept the account password over HTTP Basic, besides app passwords; never for accounts with a second factor
+  allow_account_password: false
+  # deliver invitations and answers between local users, rooms and resources
+  auto_schedule: true
+  # admins see and change the content of every calendar and address book (as in DAViCal)
+  admin_content_access: false
+  # let the owner of a calendar switch on a secret address that shows its busy times (no titles, no names) without an
+  # account; false: nothing at all is accessible without an account
+  public_free_busy: false
+  # names of the collections every new user gets; empty: none
+  default_calendar: Calendar
+  default_addressbook: Contacts
+  # limits reported to clients
+  max_resource_kb: 1024
+  max_attendees: 500
+  max_instances: 3000
+  max_multiget: 5000
+  max_results: 10000
+  lock_timeout_seconds: 3600
+  # clients that did not sync for longer load everything again
+  sync_history_days: 180
+
+session:
+  idle_timeout_minutes: 30
+  absolute_timeout_hours: 12
+  mfa_timeout_minutes: 5
+  # false only for development over plain HTTP
+  cookie_secure: true
+
+login:
+  # failed attempts before delays start, and the longest delay
+  free_failures: 5
+  max_delay_seconds: 900
+
+api_keys:
+  allow_non_expiring: true
+  max_lifetime_days: 365
+
+webauthn:
+  # example: the host name and origin of the web UI; without them security keys and passkeys are off
+  rp_id: horae.example.org
+  rp_name: horae
+  origins: [https://horae.example.org]
+
+oidc:
+  enabled: false
+  # example values
+  issuer: https://login.example.org/realms/main
+  client_id: horae
+  # better in the environment: HORAE_OIDC__CLIENT_SECRET
+  client_secret: null
+  redirect_uri: https://horae.example.org/api/v1/auth/oidc/callback
+  scopes: [openid, email, profile]
+  # claim holding the group names for the role mappings of the web UI
+  roles_claim: groups
+  # new accounts may be used at once; otherwise an admin activates them
+  auto_activate: false
+  # link to an existing account with the same, verified e-mail; only for a provider you fully trust
+  link_verified_email: true
+  display_name: Single sign-on
+
+limits:
+  max_body_kb: 2048
+  # .ics / .vcf files imported in the web UI
+  max_import_mb: 32
+
+prune:
+  # `horae prune` (daily timer) deletes older audit events
+  audit_days: 365
+
+storage:
+  path: data

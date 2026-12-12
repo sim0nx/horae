@@ -1,0 +1,93 @@
+/* "Dark console" design: self-hosted Inter + JetBrains Mono, calmer typography, quieter tables. */
+@import '@fontsource/inter/400.css';
+@import '@fontsource/inter/500.css';
+@import '@fontsource/inter/600.css';
+@import '@fontsource/inter/700.css';
+@import '@fontsource/jetbrains-mono/400.css';
+
+:root {
+  --horae-font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --horae-font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', monospace;
+}
+
+.v-application,
+.v-application [class*='text-'] {
+  font-family: var(--horae-font-sans);
+}
+
+.v-application code,
+.v-application pre,
+.v-application kbd,
+.v-application .mono {
+  font-family: var(--horae-font-mono);
+  font-feature-settings: 'calt' 0;
+}
+
+.v-application .mono {
+  font-variant-numeric: tabular-nums;
+}
+
+/* inline code: a quiet chip instead of the browser default */
+.v-application :not(pre) > code {
+  font-size: 0.86em;
+  padding: 0.1em 0.4em;
+  border-radius: 6px;
+  background: rgba(var(--v-border-color), calc(var(--v-border-opacity) * 0.9));
+}
+
+.v-btn {
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 500;
+}
+
+.v-application .text-h4,
+.v-application .text-h5,
+.v-application .text-h6 {
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+/* tables: small muted headers, hairline rows */
+.v-table > .v-table__wrapper > table > thead > tr > th {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+}
+
+.v-table {
+  background: transparent;
+}
+
+.v-card-title {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.v-tab {
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+::selection {
+  background: rgba(var(--v-theme-primary), 0.3);
+}
+
+/* plain buttons of our own components; Vuetify's carry v- classes and style themselves */
+.v-application :where(button:not([class*='v-'])) {
+  border: 0;
+  background: none;
+  color: inherit;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.v-application a:where(:not([class*='v-'])) {
+  color: rgb(var(--v-theme-primary));
+  text-decoration: none;
+}
+.v-application a:where(:not([class*='v-'])):hover {
+  text-decoration: underline;
+}

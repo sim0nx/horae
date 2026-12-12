@@ -1,0 +1,59 @@
+# horae on the host: granian on a Unix socket behind a reverse proxy (deploy/nginx.conf, Caddyfile, apache.conf).
+# Installation: docs/install/host.md
+
+[Unit]
+Description=horae CalDAV/CardDAV server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=horae
+Group=horae
+UMask=0027
+WorkingDirectory=/opt/horae
+# settings come from /opt/horae/config.yaml and/or the environment (HORAE_<SECTION>__<KEY>)
+# EnvironmentFile=/etc/horae/env
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+# the socket (mode 0660) belongs to the group horae; the proxy's user must be in that group
+RuntimeDirectory=horae
+RuntimeDirectoryMode=0750
+# migrates the database, then starts granian with server.workers processes; a failed migration stops the start
+ExecStart=/opt/horae/scripts/serve.sh --uds /run/horae/socket --uds-permissions 0660
+ExecReload=/bin/kill -HUP ${MAINPID}
+Restart=on-failure
+# a start may migrate a large database
+TimeoutStartSec=300
+
+# --- sandbox ---
+ReadOnlyPaths=/
+ReadWritePaths=/opt/horae/data
+PrivateTmp=true
+PrivateDevices=true
+PrivateUsers=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=tmpfs
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+# network: the single sign-on provider and PostgreSQL, if used
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RemoveIPC=true
+NoNewPrivileges=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @obsolete
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,314 @@
+"""Calendar and address objects: storing, deleting and the change log behind `DAV:sync-collection`.
+
+Every write first calls `lock_collection`, which increments the change counter of the collection: that takes the row
+lock (PostgreSQL) or the write lock (SQLite), so concurrent writes to one collection run one after the other and the
+checks (ETag, UID conflict) see the final state.
+"""
+
+import datetime as dt
+import hashlib
+import uuid
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.dav.errors import DavError, calendar_condition, card_condition
+from backend.dav.xml import cal, card, dav, href
+from backend.db.base import utcnow
+from backend.db.models import Collection, CollectionKind, DeadProperty, Item, Lock, Tombstone
+from backend.ical import calendar as ical
+from backend.ical import vcard
+from backend.settings import DavSettings
+
+MAX_ITEM_NAME_LENGTH = 255
+
+
+def etag_of(data: str) -> str:
+  """Strong entity tag of an object.
+
+  Args:
+    data: The stored text.
+
+  Returns:
+    The tag without quotes.
+  """
+  return hashlib.sha256(data.encode()).hexdigest()[:40]
+
+
+async def lock_collection(session: AsyncSession, collection: Collection) -> int:
+  """Serialise writes to a collection and draw the next change number.
+
+  Args:
+    session: The database session.
+    collection: The collection.
+
+  Returns:
+    The number of this change.
+
+  Raises:
+    DavError: 404 if the collection was deleted meanwhile.
+  """
+  query = sa.update(Collection).where(Collection.id == collection.id).values(sync_seq=Collection.sync_seq + 1, updated_at=utcnow())
+  result = await session.execute(query.execution_options(synchronize_session=False))
+  if getattr(result, 'rowcount', 0) != 1:
+    raise DavError(404, 'collection not found')
+  await session.refresh(collection, ['sync_seq', 'updated_at'])
+  return collection.sync_seq
+
+
+async def find(session: AsyncSession, collection: Collection, name: str) -> Item | None:
+  """A member of a collection (read again, even if it is already in the session).
+
+  Args:
+    session: The database session.
+    collection: The collection.
+    name: URL segment.
+
+  Returns:
+    The object, if it exists.
+  """
+  query = sa.select(Item).where(Item.collection_id == collection.id, Item.name == name)
+  return await session.scalar(query.execution_options(populate_existing=True))
+
+
+def member_name(name: str) -> str:
+  """Check the URL segment of a new object.
+
+  Args:
+    name: The decoded segment.
+
+  Returns:
+    The name.
+
+  Raises:
+    DavError: 403 if it cannot be used.
+  """
+  if not 0 < len(name) <= MAX_ITEM_NAME_LENGTH or '/' in name or name in {'.', '..'} or any(ord(char) < 0x20 or ord(char) == 0x7F for char in name):
+    raise DavError(403, 'this name cannot be used')
+  return name
+
+
+def _validate_calendar(collection: Collection, data: str, settings: DavSettings) -> ical.CalendarObject:
+  try:
+    found = ical.validate(data, max_attendees=settings.max_attendees)
+  except ical.InvalidCalendarError as exc:
+    raise calendar_condition(exc.precondition, str(exc)) from exc
+  if collection.kind == CollectionKind.CALENDAR and found.component not in collection.components:
+    raise calendar_condition('supported-calendar-component', f'this calendar does not store {found.component}')
+  return found
+
+
+async def ensure_uid_free(session: AsyncSession, collection: Collection, uid: str, existing: Item | None, *, url: str) -> None:
+  """Refuse a second object with the same UID, or a changed UID.
+
+  Args:
+    session: The database session.
+    collection: The collection.
+    uid: UID of the new data.
+    existing: The object being replaced.
+    url: URL of the collection as the client sees it, with a trailing slash.
+
+  Raises:
+    DavError: 409 `no-uid-conflict` with the URL of the other object.
+  """
+  namespace = cal if collection.kind == CollectionKind.CALENDAR else card
+  if existing is not None and existing.uid != uid:
+    raise DavError(409, 'the UID of an object cannot change', namespace('no-uid-conflict'), content=(href(url + existing.name),))
+  query = sa.select(Item.name).where(Item.collection_id == collection.id, Item.uid == uid)
+  if existing is not None:
+    query = query.where(Item.id != existing.id)
+  other = await session.scalar(query)
+  if other is not None:
+    raise DavError(409, 'another object has this UID', namespace('no-uid-conflict'), content=(href(url + other),))
+
+
+async def store(
+  session: AsyncSession, collection: Collection, name: str, data: str, *, seq: int, settings: DavSettings, existing: Item | None, url: str = ''
+) -> Item:
+  """Validate and write an object; the caller holds the collection lock.
+
+  Args:
+    session: The database session.
+    collection: The collection.
+    name: URL segment.
+    data: The object, stored as is.
+    seq: Change number from `lock_collection`.
+    settings: DAV settings (limits).
+    existing: The object being replaced.
+    url: URL of the collection, for conflict messages.
+
+  Returns:
+    The stored object.
+
+  Raises:
+    DavError: With the violated precondition.
+  """
+  size = len(data.encode())
+  is_card = collection.kind == CollectionKind.ADDRESSBOOK
+  if size > settings.max_resource_kb * 1024:
+    message = f'objects are limited to {settings.max_resource_kb} KiB'
+    raise card_condition('max-resource-size', message) if is_card else calendar_condition('max-resource-size', message)
+
+  first_start: dt.datetime | None = None
+  last_end: dt.datetime | None = None
+  if is_card:
+    try:
+      address = vcard.validate(data)
+    except vcard.InvalidCardError as exc:
+      raise card_condition('valid-address-data', str(exc)) from exc
+    uid, component, summary = address.uid, 'VCARD', address.summary
+  else:
+    event = _validate_calendar(collection, data, settings)
+    uid, component, summary, first_start, last_end = event.uid, event.component, event.summary, event.first_start, event.last_end
+  await ensure_uid_free(session, collection, uid, existing, url=url)
+
+  item = existing
+  if item is None:
+    await session.execute(sa.delete(Tombstone).where(Tombstone.collection_id == collection.id, Tombstone.name == name))
+    item = Item(collection_id=collection.id, name=member_name(name))
+    session.add(item)
+  item.uid, item.component, item.summary = uid, component, summary
+  item.first_start, item.last_end = first_start, last_end
+  item.data, item.etag, item.seq = data, etag_of(data), seq
+  item.updated_at = utcnow()
+  await session.flush()
+  return item
+
+
+async def store_message(session: AsyncSession, inbox: Collection, data: str, uid: str, summary: str) -> Item:
+  """Put a scheduling message into an inbox (several messages may have the same UID).
+
+  Args:
+    session: The database session.
+    inbox: The inbox.
+    data: The iTIP message.
+    uid: UID of the event.
+    summary: Summary of the event.
+
+  Returns:
+    The stored message.
+  """
+  seq = await lock_collection(session, inbox)
+  item = Item(
+    collection_id=inbox.id,
+    name=f'{uuid.uuid4()}.ics',
+    uid=uid,
+    component='VEVENT',
+    data=data,
+    etag=etag_of(data),
+    summary=summary[:500],
+    seq=seq,
+  )
+  session.add(item)
+  await session.flush()
+  return item
+
+
+async def delete(session: AsyncSession, collection: Collection, item: Item, *, seq: int) -> None:
+  """Remove an object and remember that it was removed; the caller holds the collection lock.
+
+  Args:
+    session: The database session.
+    collection: The collection.
+    item: The object.
+    seq: Change number from `lock_collection`.
+  """
+  session.add(Tombstone(collection_id=collection.id, name=item.name, seq=seq))
+  await session.execute(sa.delete(Lock).where(Lock.collection_id == collection.id, Lock.item_name == item.name))
+  await session.delete(item)
+  await session.flush()
+
+
+async def move(session: AsyncSession, source: Collection, target: Collection, item: Item, name: str, *, seqs: dict[uuid.UUID, int], url: str) -> None:
+  """Move or rename an object of one owner (no scheduling); the caller holds the locks of both collections.
+
+  Args:
+    session: The database session.
+    source: Its collection.
+    target: The new collection (may be the same).
+    item: The object.
+    name: New URL segment.
+    seqs: Change numbers by collection.
+    url: URL of the target collection, for conflict messages.
+
+  Raises:
+    DavError: 409 if the target has another object with the UID, 403 if it does not store this component.
+  """
+  member_name(name)
+  if target.kind == CollectionKind.CALENDAR and item.component not in target.components:
+    raise calendar_condition('supported-calendar-component', f'this calendar does not store {item.component}')
+  if source.id != target.id:
+    await ensure_uid_free(session, target, item.uid, None, url=url)
+  await session.execute(sa.delete(Tombstone).where(Tombstone.collection_id == target.id, Tombstone.name == name))
+  await session.merge(Tombstone(collection_id=source.id, name=item.name, seq=seqs[source.id], deleted_at=utcnow()))
+  await session.execute(sa.delete(Lock).where(Lock.collection_id == source.id, Lock.item_name == item.name))
+  item.collection_id, item.name, item.updated_at = target.id, name, utcnow()
+  item.seq = seqs[target.id]
+  await session.flush()
+
+
+async def copy_properties(session: AsyncSession, source: Item, target: Item) -> None:
+  """Copy the dead properties of an object (COPY and MOVE keep them, RFC 4918 §9.8.2).
+
+  Args:
+    session: The database session.
+    source: The copied object.
+    target: The new object.
+  """
+  rows = (await session.scalars(sa.select(DeadProperty).where(DeadProperty.item_id == source.id))).all()
+  session.add_all([DeadProperty(item_id=target.id, name=row.name, value=row.value) for row in rows])
+  await session.flush()
+
+
+def sync_token(collection: Collection) -> str:
+  """The current `DAV:sync-token`.
+
+  Args:
+    collection: The collection.
+
+  Returns:
+    An absolute URI.
+  """
+  return f'data:,{collection.id}/{collection.sync_seq}'
+
+
+def parse_sync_token(collection: Collection, token: str) -> int:
+  """The change number of a sync token.
+
+  Args:
+    collection: The collection.
+    token: A token from an earlier response.
+
+  Returns:
+    The number.
+
+  Raises:
+    DavError: 403 `valid-sync-token` for a foreign, future or forgotten token.
+  """
+  prefix = f'data:,{collection.id}/'
+  number = token.removeprefix(prefix)
+  if token.startswith(prefix) and number.isascii() and number.isdigit():
+    seq = int(number)
+    if collection.sync_floor <= seq <= collection.sync_seq:
+      return seq
+  raise DavError(403, 'the sync token is not valid any more', dav('valid-sync-token'))
+
+
+async def prune_tombstones(session: AsyncSession, older_than_days: int) -> int:
+  """Forget old deletions; sync tokens from before them become invalid.
+
+  Args:
+    session: The database session (the caller commits).
+    older_than_days: How long deletions are remembered.
+
+  Returns:
+    Number of deleted rows.
+  """
+  cutoff = utcnow() - dt.timedelta(days=older_than_days)
+  floors = (
+    await session.execute(sa.select(Tombstone.collection_id, sa.func.max(Tombstone.seq)).where(Tombstone.deleted_at < cutoff).group_by(Tombstone.collection_id))
+  ).all()
+  for collection_id, floor in floors:
+    await session.execute(sa.update(Collection).where(Collection.id == collection_id, Collection.sync_floor < floor).values(sync_floor=floor))
+  result = await session.execute(sa.delete(Tombstone).where(Tombstone.deleted_at < cutoff))
+  return int(getattr(result, 'rowcount', 0) or 0)

@@ -1,0 +1,25 @@
+*.swp
+*.pyc
+.env
+config.yaml
+.python-version
+
+.idea
+__pycache__
+venv
+.venv
+.cache
+.config
+.mypy_cache
+.ruff_cache
+.vscode
+
+# Runtime data: the SQLite database
+data/
+
+# Frontend (dist/ is committed)
+frontend/node_venv
+frontend/node_modules
+
+# Documentation site (zensical build)
+site/

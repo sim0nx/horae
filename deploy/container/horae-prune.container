@@ -1,0 +1,19 @@
+# One-shot job container: delete old audit events and sync history, expired sessions and locks. Started by
+# horae-prune.timer (deploy/systemd/, copied to ~/.config/systemd/user/). By hand: systemctl --user start horae-prune
+
+[Unit]
+Description=horae: delete old history and expired rows (container)
+After=horae.service
+
+[Container]
+Image=localhost/horae:latest
+Exec=horae prune
+UserNS=keep-id:uid=10001,gid=10001
+Volume=%h/horae/data:/app/data:z
+EnvironmentFile=%h/horae/horae.env
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+
+[Service]
+Type=oneshot

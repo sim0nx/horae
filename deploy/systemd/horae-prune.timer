@@ -1,0 +1,13 @@
+# Starts horae-prune.service daily: as a system unit (/etc/systemd/system) or, for rootless podman, as a user unit
+# (~/.config/systemd/user), where it starts the one-shot container horae-prune.container.
+
+[Unit]
+Description=horae: delete old history and expired rows, daily
+
+[Timer]
+OnCalendar=*-*-* 03:00
+RandomizedDelaySec=30m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

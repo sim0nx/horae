@@ -51,6 +51,8 @@ dev = [
   "types-lxml>=2026.2.16",
   # a real CalDAV client for the end-to-end tests; Apache-2.0 of its two licences (GPL-3.0-or-later OR Apache-2.0)
   "caldav~=3.7",
+  # the same for CardDAV (BSD-3-Clause)
+  "vdirsyncer~=0.21",
 ]
 # operator documentation (docs/, zensical.toml): uv run --group docs zensical serve
 docs = [
@@ -87,7 +89,7 @@ rules = { unsound-assignment = "ignore" }
 
 # caldav types its methods as `result | Coroutine` because the synchronous and the asynchronous client share them
 [[tool.ty.overrides]]
-include = ["tests/test_e2e_client.py"]
+include = ["tests/test_e2e_caldav.py"]
 rules = { missing-union-attribute = "ignore", not-iterable = "ignore", invalid-argument-type = "ignore", unsound-return = "ignore" }
 
 [tool.ty.src]

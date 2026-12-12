@@ -31,7 +31,7 @@ uv run pytest -m e2e
 uv run python -m tests.conformance
 ```
 
-`-m e2e` uses the real server through python-caldav, and `tests.conformance` checks it with caldav-server-tester.
+`-m e2e` uses the real server through python-caldav and vdirsyncer, and `tests.conformance` checks it with caldav-server-tester.
 
 To run it, copy `config.yaml_sample` to `config.yaml` and set `security.master_key` (from `uv run horae master-key
 generate`), `session.cookie_secure: false` and `webauthn.rp_id: localhost`. Then, in two terminals:

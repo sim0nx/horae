@@ -26,7 +26,7 @@ defining it, horae adds the definition RFC 5545 demands (and then returns no `ET
 ## How it is tested
 
 Besides its own tests, every change is tested end to end with [python-caldav](https://github.com/python-caldav/caldav)
-and with [caldav-server-tester](https://github.com/python-caldav/caldav-server-tester); `tests/conformance.py` explains
+and [vdirsyncer](https://github.com/pimutils/vdirsyncer) (contacts), and checked with [caldav-server-tester](https://github.com/python-caldav/caldav-server-tester); `tests/conformance.py` explains
 every point where the latter reports something else than full support. The WebDAV suite litmus cannot be used: it needs
 plain folders with arbitrary files, which a calendar server must refuse.
 

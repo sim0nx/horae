@@ -53,7 +53,7 @@ jobs:
         run: uv run pytest --durations=10
 
   e2e:
-    name: CalDAV client and conformance
+    name: CalDAV and CardDAV clients, conformance
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -65,7 +65,7 @@ jobs:
       - uses: ./.github/actions/setup
       - name: PostgreSQL
         run: docker compose up -d --wait testdb
-      # the real server (scripts/serve.sh) used by python-caldav
+      # the real server (scripts/serve.sh) used by python-caldav and vdirsyncer
       - name: pytest -m e2e
         run: uv run pytest -m e2e
       # an AGPL program, run by uvx in an environment of its own; it is no dependency of horae

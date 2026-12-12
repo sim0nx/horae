@@ -6,7 +6,7 @@ otherwise they are skipped. CI provides one.
 
 import os
 import pathlib
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Generator, Iterator
 
 import fastapi
 import httpx2
@@ -27,6 +27,7 @@ from backend.services import principals
 from backend.services import users as user_service
 from backend.settings import ApiKeySettings, DatabaseSettings, LoginSettings, SecuritySettings, Settings, StorageSettings, UiSettings, WebAuthnSettings
 from tests.dav import Dav
+from tests.live_server import LiveServer, live_server
 
 POSTGRES_URL = os.environ.get('HORAE_TEST_DATABASE_URL')
 ORIGIN = 'https://testserver'
@@ -177,3 +178,18 @@ async def bob(client: httpx2.AsyncClient, db: AsyncSession) -> Dav:
 def anonymous(client: httpx2.AsyncClient) -> Dav:
   """A DAV client without credentials."""
   return Dav(client)
+
+
+@pytest.fixture(scope='module', params=['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)])
+def server(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Generator[LiveServer]:
+  """A real server with two accounts, for the end-to-end tests of one file."""
+  folder = tmp_path_factory.mktemp('server')
+  if request.param == 'sqlite':
+    with live_server(folder) as running:
+      yield running
+  elif POSTGRES_URL is None or not POSTGRES_URL:
+    pytest.skip('HORAE_TEST_DATABASE_URL not set')
+  else:
+    with live_server(folder, POSTGRES_URL) as running:
+      yield running
+  assert 'Traceback' not in (folder / 'server.log').read_text()

@@ -6,7 +6,6 @@ Run with `pytest -m e2e`; on PostgreSQL too when HORAE_TEST_DATABASE_URL is set.
 import concurrent.futures
 import datetime as dt
 import zoneinfo
-from collections.abc import Generator
 
 import icalendar
 import pytest
@@ -14,28 +13,13 @@ from caldav.collection import Calendar
 from caldav.davclient import DAVClient
 from caldav.lib import error
 
-from tests.conftest import POSTGRES_URL
-from tests.live_server import LiveServer, live_server
+from tests.live_server import LiveServer
 
 pytestmark = pytest.mark.e2e
 
 LUXEMBOURG = zoneinfo.ZoneInfo('Europe/Luxembourg')
 START = dt.datetime(2026, 3, 2, 9, tzinfo=LUXEMBOURG)
 HOUR = dt.timedelta(hours=1)
-
-
-@pytest.fixture(scope='module', params=['sqlite', pytest.param('postgresql', marks=pytest.mark.postgresql)])
-def server(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Generator[LiveServer]:
-  folder = tmp_path_factory.mktemp('server')
-  if request.param == 'sqlite':
-    with live_server(folder) as running:
-      yield running
-  elif POSTGRES_URL is None or not POSTGRES_URL:
-    pytest.skip('HORAE_TEST_DATABASE_URL not set')
-  else:
-    with live_server(folder, POSTGRES_URL) as running:
-      yield running
-  assert 'Traceback' not in (folder / 'server.log').read_text()
 
 
 def connect(server: LiveServer, name: str) -> DAVClient:

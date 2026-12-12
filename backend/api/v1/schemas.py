@@ -1,8 +1,9 @@
 """Request/response models of the v1 API shared by several routers."""
 
 import datetime as dt
+import re
 import uuid
-from typing import Annotated
+from typing import Annotated, Any
 
 import pydantic
 
@@ -19,14 +20,30 @@ Password = Annotated[str, pydantic.StringConstraints(min_length=1, max_length=10
 Email = Annotated[str, pydantic.StringConstraints(max_length=320), pydantic.AfterValidator(user_service.validate_email)]
 
 
+_FORBIDDEN = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff\ufffe\uffff]')
+
+
+def _check_text(value: Any) -> None:
+  if isinstance(value, str) and _FORBIDDEN.search(value):
+    raise ValueError('control characters are not allowed')
+  for item in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
+    _check_text(item)
+
+
 class Strict(pydantic.BaseModel):
-  """Request bodies reject unknown fields.
+  """Request bodies reject unknown fields, and characters that neither XML nor the database can hold.
 
   Attributes:
     model_config: Unknown fields are an error.
   """
 
   model_config = pydantic.ConfigDict(extra='forbid')
+
+  @pydantic.model_validator(mode='before')
+  @classmethod
+  def _no_control_characters(cls, data: Any) -> Any:
+    _check_text(data)
+    return data
 
 
 class RoleRef(pydantic.BaseModel):

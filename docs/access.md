@@ -65,7 +65,10 @@ warning.
 
 ## Groups
 
-Members of a group get its access. A group has calendars and address books of its own that all members can change.
+Members of a group get its access. A group can have calendars and address books of its own, which all members can change.
+They are created together with the group, later on the page **Groups** by an administrator, or under **Manage and share** by a
+member. Members find them on their devices at once and can hide them there. Groups are not invited to meetings: they have no
+address.
 
 ## Rooms and resources
 

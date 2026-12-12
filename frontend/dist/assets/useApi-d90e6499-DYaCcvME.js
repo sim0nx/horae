@@ -1,1 +1,0 @@
-import{c as e,di as t,s as n}from"./index-DgHSCgmL.js";function r(){return t(e)}function i(e){return t(n)}export{r as n,i as t};

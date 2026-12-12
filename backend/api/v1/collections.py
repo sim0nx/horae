@@ -24,7 +24,7 @@ from backend.db.engine import DbSession
 from backend.db.models import Binding, Collection, CollectionKind, DavPrincipal, Item
 from backend.ical import calendar as ical
 from backend.ical import contentlines, retrieval, times
-from backend.services import access, collections, free_busy_links, items, quotas, scheduling, transfer
+from backend.services import access, collections, compute, free_busy_links, groups, items, quotas, scheduling, transfer
 from backend.services import principals as principal_service
 from backend.services.access import Caller
 
@@ -357,6 +357,7 @@ async def create_collection(
     timezone=_timezone_object(body.timezone),
     transparent=body.transparent,
   )
+  await groups.show_to_members(session, row, app_state.settings(request).dav)
   return (await present(session, caller, principal, [_audited(request, row)]))[0]
 
 
@@ -656,16 +657,18 @@ async def import_collection(collection_id: uuid.UUID, request: fastapi.Request, 
     text = (await request.body()).decode('utf-8-sig')
   except UnicodeDecodeError as exc:
     raise DavError(422, 'the file is not UTF-8') from exc
-  parts = transfer.split(row, text)
+  parts = await compute.run(transfer.split, row.kind, text)
   settings = app_state.settings(request).dav
   seq = await items.lock_collection(session, row)
   usage = await quotas.usage(session, row.owner_id, settings)
   existing = {item.uid: item for item in (await session.scalars(sa.select(Item).where(Item.collection_id == row.id))).all()}
   suffix = 'vcf' if row.kind == CollectionKind.ADDRESSBOOK else 'ics'
+  details = access.sees_details(caller, row, mask)
   result = ImportResult(created=0, updated=0, failed=0, problems=[])
   for part in parts:
     known = existing.get(part.uid)
-    if known is not None and not mask & Privilege.WRITE_CONTENT:
+    hidden = known is not None and not details and row.kind == CollectionKind.CALENDAR and retrieval.is_private(ical.parse_tree(known.data))
+    if known is not None and (hidden or not mask & Privilege.WRITE_CONTENT):  # as with PUT: hidden details would be lost
       result.failed += 1
       continue
     try:

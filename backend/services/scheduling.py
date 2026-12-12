@@ -209,7 +209,7 @@ async def delete_collection(session: AsyncSession, collection: Collection, *, se
     collection: The collection.
     settings: DAV settings.
   """
-  if collection.owner.default_calendar_id != collection.id:  # else `collections.delete` refuses
+  if not collections.receives_invitations(collection):  # else `collections.delete` refuses
     query = sa.select(Item).where(Item.collection_id == collection.id, Item.schedule_tag.is_not(None))
     for item in (await session.scalars(query)).all():
       await removed(session, collection, item, settings=settings)
@@ -389,8 +389,13 @@ async def _deliver_reply(session: AsyncSession, sender: DavPrincipal, address: s
     await items.store_message(session, inbox, text, uid, ical.master_of(tree).value('SUMMARY'), sender=sender)
   for item, calendar in await _objects_of(session, organizer, uid):
     target = ical.parse_tree(item.data)
-    if item.schedule_tag is None or itip.role_of(target, _address(organizer) or '') != Role.ORGANIZER or not itip.apply_reply(target, address, status):
+    if item.schedule_tag is None or itip.role_of(target, _address(organizer) or '') != Role.ORGANIZER:
       continue
+    try:
+      if not await compute.run(itip.apply_reply, target, address, status):
+        continue
+    except ical.TooManyInstancesError:
+      continue  # answers for more instances than can be checked; the message is in the inbox
     seq = await items.lock_collection(session, calendar)
     # the schedule tag stays: an answer must not make the organizer's next change fail (RFC 6638 §3.2.10)
     await items.store(session, calendar, item.name, contentlines.serialize(target), seq=seq, settings=settings, existing=item)

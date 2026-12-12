@@ -7,8 +7,11 @@ trusted proxy; earlier hops are client-supplied and ignored.
 """
 
 import ipaddress
+import logging
 from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 Scope = MutableMapping[str, Any]
 Message = MutableMapping[str, Any]
@@ -32,6 +35,7 @@ class ProxyHeadersMiddleware:
     self.app = app
     self.networks: list[IPNetwork] = [ipaddress.ip_network(item, strict=False) for item in trusted_proxies]
     self.trust_unix_socket = trust_unix_socket
+    self._warned = False
 
   def _trusted(self, host: str | None) -> bool:
     if host is None:
@@ -56,6 +60,13 @@ class ProxyHeadersMiddleware:
       client = scope.get('client')
       if self._trusted(client[0] if client else None):
         self._apply(scope)
+      elif not self._warned and any(key == b'x-forwarded-for' for key, _ in scope.get('headers', [])):
+        self._warned = True
+        logger.warning(
+          'X-Forwarded-For from %s is ignored: if that is your reverse proxy, add it to server.trusted_proxies; until then all users '
+          'share one address, and the failed sign-ins of one delay everybody',
+          client[0] if client else 'an unknown address',
+        )
     await self.app(scope, receive, send)
 
   def _apply(self, scope: Scope) -> None:

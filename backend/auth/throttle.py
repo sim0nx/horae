@@ -10,6 +10,7 @@ Writes in their own transaction need the caller to hold no write transaction (SQ
 """
 
 import datetime as dt
+import ipaddress
 from collections.abc import Iterable
 
 import sqlalchemy as sa
@@ -39,6 +40,17 @@ def account_key(email: str) -> str:
   return f'acct:{email.strip().lower()}'
 
 
+def _network(address: str | None) -> str:
+  # with IPv6 everybody has at least a /64, that is 2^64 addresses to try from: they count as one
+  try:
+    parsed = ipaddress.ip_address(address or '')
+  except ValueError:
+    return address or 'unknown'
+  if isinstance(parsed, ipaddress.IPv6Address):
+    return str(parsed.ipv4_mapped or ipaddress.ip_network((parsed, 64), strict=False))
+  return str(parsed)
+
+
 def ip_key(address: str | None) -> str:
   """Throttle key of a client address.
 
@@ -48,7 +60,7 @@ def ip_key(address: str | None) -> str:
   Returns:
     The key.
   """
-  return f'ip:{address or "unknown"}'
+  return f'ip:{_network(address)}'
 
 
 def key_ip_key(address: str | None) -> str:
@@ -62,7 +74,7 @@ def key_ip_key(address: str | None) -> str:
   Returns:
     The key.
   """
-  return f'ip:key:{address or "unknown"}'
+  return f'ip:key:{_network(address)}'
 
 
 def mfa_key(user_id: object) -> str:

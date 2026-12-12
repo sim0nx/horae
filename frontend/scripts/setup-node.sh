@@ -8,4 +8,4 @@ if [[ -x "$frontend/node_venv/bin/node" ]] && [[ "$("$frontend/node_venv/bin/nod
   exit 0
 fi
 rm -rf "$frontend/node_venv"
-uv run nodeenv --node="$version" --prebuilt "$frontend/node_venv"
+uv run --frozen nodeenv --node="$version" --prebuilt "$frontend/node_venv"

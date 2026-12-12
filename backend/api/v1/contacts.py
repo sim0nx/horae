@@ -82,13 +82,13 @@ class ContactFields(Strict):
   nickname: Short = ''
   organization: Short = ''
   title: Short = ''
-  emails: list[TypedValue] = pydantic.Field(default_factory=list)
-  phones: list[TypedValue] = pydantic.Field(default_factory=list)
-  addresses: list[AddressValue] = pydantic.Field(default_factory=list)
-  urls: list[TypedValue] = pydantic.Field(default_factory=list)
+  emails: list[TypedValue] = pydantic.Field(default_factory=list, max_length=200)
+  phones: list[TypedValue] = pydantic.Field(default_factory=list, max_length=200)
+  addresses: list[AddressValue] = pydantic.Field(default_factory=list, max_length=200)
+  urls: list[TypedValue] = pydantic.Field(default_factory=list, max_length=200)
   birthday: Short = ''
   note: Annotated[str, pydantic.StringConstraints(max_length=20_000)] = ''
-  categories: list[Short] = pydantic.Field(default_factory=list)
+  categories: list[Short] = pydantic.Field(default_factory=list, max_length=200)
 
   def data(self) -> ContactData:
     """Convert for the service.

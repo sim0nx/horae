@@ -18,6 +18,8 @@ from backend.db.base import utcnow
 from backend.db.models import Collection, DavPrincipal, GranteeKind, Lock
 from backend.services import audit, collections, items, quotas
 
+MAX_LOCKS = 50
+MAX_LOCK_OWNER = 4096
 _TIMEOUT = re.compile(r'Second-(\d{1,10})', re.IGNORECASE)
 
 
@@ -182,7 +184,11 @@ async def lock(ctx: Context) -> fastapi.Response:
     blocking += (await ctx.session.scalars(query)).all()
   if any(exclusive or other.exclusive for other in blocking):
     raise DavError(423, 'the resource is locked', dav('no-conflicting-lock'), content=(href(resource.url),))
+  if len(blocking) >= MAX_LOCKS:
+    raise quotas.exceeded('there are too many locks')
   owner = xml.child(info, dav('owner'))
+  if owner is not None and len(xml.to_text(owner)) > MAX_LOCK_OWNER:
+    raise quotas.exceeded('the lock owner is too long')
   created = Lock(
     token=f'urn:uuid:{uuid.uuid4()}',
     collection_id=collection.id,

@@ -51,7 +51,7 @@ events. An account that has entries already is never imported a second time.
 | In DAViCal | In horae |
 |---|---|
 | People | Users with the same name in addresses (lower case). Inactive ones are blocked. |
-| Groups, also within groups | Groups; whoever is in a group within a group becomes a member of both. |
+| Groups, also within groups | Groups; whoever is in a group within a group becomes a member of both. Calendars of a group appear on the devices of the members who may read them. |
 | Resources, rooms | Resources and rooms that do not answer by themselves; change that under **Rooms and resources**. |
 | Calendars, address books | The same, with names, colours, order, time zones. |
 | Events, tasks, contacts | Unchanged where possible. Missing `UID`, `DTSTAMP` and time zone definitions are added. Nobody gets an invitation. |

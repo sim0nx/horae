@@ -1052,6 +1052,7 @@ export interface paths {
      *     Args:
      *       group_id: The group.
      *       body: The member.
+     *       request: The current request.
      *       session: The database session.
      *       _actor: A user manager.
      *
@@ -3490,14 +3491,42 @@ export interface components {
      */
     GranteeKind: 'principal' | 'authenticated'
     /**
+     * GroupCollectionOut
+     * @description A calendar or address book of a group.
+     *
+     *     Attributes:
+     *       id: The collection.
+     *       kind: Calendar or address book.
+     *       display_name: Its name.
+     *       color: Its colour.
+     */
+    GroupCollectionOut: {
+      /** Color */
+      color: string | null
+      /** Display Name */
+      display_name: string
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string
+      kind: components['schemas']['CollectionKind']
+    }
+    /**
      * GroupCreate
      * @description New group.
      *
      *     Attributes:
      *       name: Unique name.
      *       description: What it is for.
+     *       calendar: Name of a first calendar; empty = none.
      */
     GroupCreate: {
+      /**
+       * Calendar
+       * @default
+       */
+      calendar: string
       /**
        * Description
        * @default
@@ -3543,10 +3572,14 @@ export interface components {
      *       id: The group.
      *       name: Unique name.
      *       description: What it is for.
+     *       principal_id: The owner of its collections.
      *       members: Its members, ordered by label.
+     *       collections: Its calendars and address books.
      *       created_at: When it was created.
      */
     GroupOut: {
+      /** Collections */
+      collections: components['schemas']['GroupCollectionOut'][]
       /**
        * Created At
        * Format: date-time
@@ -3563,6 +3596,11 @@ export interface components {
       members: components['schemas']['GroupMemberOut'][]
       /** Name */
       name: string
+      /**
+       * Principal Id
+       * Format: uuid
+       */
+      principal_id: string
     }
     /**
      * GroupUpdate

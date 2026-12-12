@@ -21,6 +21,7 @@ from backend.settings import Settings
 
 _PREFER = re.compile(r'([A-Za-z0-9-]+)(?:\s*=\s*"?([^",;]*)"?)?')
 _IF_LIST = re.compile(r'(?:<([^>]*)>\s*)?((?:\([^)]*\)\s*)+)')
+MAX_IF_HEADER = 4096  # these expressions take quadratic time on nonsense
 _IF_CONDITION = re.compile(r'(Not\s+)?(?:<([^>]+)>|\[([^\]]+)\])', re.IGNORECASE)
 
 
@@ -207,13 +208,19 @@ class Context:
     query = sa.select(Lock).where(Lock.collection_id == resource.collection.id, Lock.expires_at > utcnow(), sa.or_(*scope))
     return list((await self.session.scalars(query)).all())
 
+  def _if_header(self) -> str | None:
+    value = self.header('if')
+    if value is not None and len(value) > MAX_IF_HEADER:
+      raise DavError(400, 'the If header is too long')
+    return value
+
   def submitted_tokens(self) -> set[str]:
     """State tokens in the If header.
 
     Returns:
       The tokens.
     """
-    return {match[1] for match in _IF_CONDITION.findall(self.header('if') or '') if match[1]}
+    return {match[1] for match in _IF_CONDITION.findall(self._if_header() or '') if match[1]}
 
   async def check_locks(self, resource: Resource, *, membership: bool = False) -> None:
     """Refuse a change of a locked resource unless its lock token was submitted by the holder.
@@ -256,7 +263,7 @@ class Context:
     schedule_tag = self.header('if-schedule-tag-match')
     if schedule_tag is not None and (resource.item is None or schedule_tag != f'"{resource.item.schedule_tag}"'):
       raise DavError(412, 'If-Schedule-Tag-Match does not hold')
-    if_header = self.header('if')
+    if_header = self._if_header()
     if if_header is not None and not await self._if_holds(if_header, resource):
       raise DavError(412, 'the If header does not hold')
 

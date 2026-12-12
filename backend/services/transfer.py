@@ -5,13 +5,14 @@ import uuid
 from collections.abc import Iterable
 
 from backend.dav.errors import DavError
-from backend.db.models import Collection, CollectionKind
+from backend.db.models import CollectionKind
 from backend.ical import calendar as ical
 from backend.ical import contentlines, times, vcard
 from backend.ical.contentlines import Component, ContentLineError, Prop
 from backend.ical.freebusy import PRODID
 
 MAX_OBJECTS = 50_000
+MAX_EXPANDED_BYTES = 256 * 1024 * 1024
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -102,6 +103,7 @@ def split_calendar(text: str) -> list[Part]:
   if not roots or any(root.name != 'VCALENDAR' for root in roots):
     raise DavError(422, 'not an iCalendar file')
   parts: list[Part] = []
+  size = 0
   for root in roots:
     timezones = {item.value('TZID'): item for item in root.children if item.name == 'VTIMEZONE'}
     groups: dict[str, list[Component]] = {}
@@ -114,9 +116,15 @@ def split_calendar(text: str) -> list[Part]:
         component.set('DTSTAMP', '19700101T000000Z')
       groups.setdefault(component.value('UID').strip(), []).append(component)
     header = [Prop('VERSION', '2.0'), Prop('PRODID', root.value('PRODID') or PRODID)]
+    for tzid in _used_timezones(component for components in groups.values() for component in components):
+      timezones[tzid] = _timezone(tzid, timezones)
     for uid, components in groups.items():
-      children = [*(_timezone(tzid, timezones) for tzid in _used_timezones(components)), *components]
-      parts.append(Part(uid, contentlines.serialize(Component('VCALENDAR', list(header), children))))
+      children = [*(timezones[tzid] for tzid in _used_timezones(components)), *components]
+      data = contentlines.serialize(Component('VCALENDAR', list(header), children))
+      size += len(data)
+      if size > MAX_EXPANDED_BYTES:
+        raise DavError(422, 'the file is too large: every entry gets a copy of the timezones it uses')
+      parts.append(Part(uid, data))
   return _limited(parts)
 
 
@@ -154,14 +162,14 @@ def _limited(parts: list[Part]) -> list[Part]:
   return parts
 
 
-def split(collection: Collection, text: str) -> list[Part]:
+def split(kind: CollectionKind, text: str) -> list[Part]:
   """Split an uploaded file for a collection.
 
   Args:
-    collection: Where it is imported.
+    kind: Kind of the collection it is imported into.
     text: The file.
 
   Returns:
     The objects.
   """
-  return split_cards(text) if collection.kind == CollectionKind.ADDRESSBOOK else split_calendar(text)
+  return split_cards(text) if kind == CollectionKind.ADDRESSBOOK else split_calendar(text)

@@ -171,7 +171,7 @@ async def start_totp(session: AsyncSession, secretbox: SecretBox, user: User) ->
 
 async def _use_totp_code(session: AsyncSession, secretbox: SecretBox, credential: TotpCredential, code: str) -> bool:
   code = code.strip().replace(' ', '')
-  if len(code) != TOTP_DIGITS or not code.isdigit():
+  if len(code) != TOTP_DIGITS or not code.isascii() or not code.isdigit():
     return False
   secret = secretbox.decrypt(credential.secret_encrypted, context=_totp_context(credential.user_id)).decode()
   totp = pyotp.TOTP(secret, digits=TOTP_DIGITS, interval=TOTP_INTERVAL)

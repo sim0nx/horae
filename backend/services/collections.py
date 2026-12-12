@@ -17,6 +17,7 @@ from backend.services.principals import DEFAULT_COMPONENTS
 SCHEDULING_KINDS = frozenset({CollectionKind.INBOX, CollectionKind.OUTBOX})
 RESERVED_NAMES = frozenset({'inbox', 'outbox'})
 MAX_NAME_LENGTH = 200
+MAX_TIMEZONE_LENGTH = 64 * 1024
 _COLOR = re.compile(r'^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$')
 
 
@@ -143,10 +144,22 @@ async def create(
   )
   session.add(collection)
   await session.flush()
-  if kind == CollectionKind.CALENDAR and owner.default_calendar_id is None and 'VEVENT' in collection.components:
+  if kind == CollectionKind.CALENDAR and owner.default_calendar_id is None and owner.group_id is None and 'VEVENT' in collection.components:
     owner.default_calendar_id = collection.id
     await session.flush()
   return collection
+
+
+def receives_invitations(collection: Collection) -> bool:
+  """Whether invitations to the owner are stored here. Groups get none, so all of their calendars can be deleted.
+
+  Args:
+    collection: The collection.
+
+  Returns:
+    True for the default calendar of everybody but groups.
+  """
+  return collection.owner.group_id is None and collection.owner.default_calendar_id == collection.id
 
 
 async def delete(session: AsyncSession, collection: Collection) -> None:
@@ -161,7 +174,7 @@ async def delete(session: AsyncSession, collection: Collection) -> None:
   """
   if collection.kind in SCHEDULING_KINDS:
     raise DavError(403, 'scheduling collections cannot be deleted')
-  if collection.owner.default_calendar_id == collection.id:
+  if receives_invitations(collection):
     raise calendar_condition('default-calendar-needed', 'invitations are stored in this calendar; choose another default calendar first')
   await session.delete(collection)
   await session.flush()
@@ -347,6 +360,8 @@ def check_timezone(text: str) -> str | None:
   """
   if not text.strip():
     return None
+  if len(text) > MAX_TIMEZONE_LENGTH:
+    raise DavError(403, 'the timezone is too long', cal('valid-calendar-data'))
   try:
     tree = ical.parse_tree(text.strip())
     ical.check_zones(tree)

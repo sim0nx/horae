@@ -10,6 +10,7 @@ from typing import Any
 import starlette.exceptions
 from starlette.routing import Match
 
+from backend.ical import calendar as ical
 from backend.settings import Settings
 
 Scope = MutableMapping[str, Any]
@@ -74,6 +75,29 @@ class SecurityHeadersMiddleware:
       await send(message)
 
     await self.app(scope, receive, with_headers)
+
+
+class CalculationTimeMiddleware:
+  """Gives every request its own time for calculating recurring events (`ical.MAX_CALCULATION`).
+
+  Args:
+    app: The wrapped ASGI application.
+  """
+
+  def __init__(self, app: ASGIApp) -> None:
+    self.app = app
+
+  async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+    """Start counting, then pass the request on.
+
+    Args:
+      scope: ASGI connection scope.
+      receive: ASGI receive callable.
+      send: ASGI send callable.
+    """
+    if scope['type'] == 'http':
+      ical.new_budget()
+    await self.app(scope, receive, send)
 
 
 class RequestTooLargeError(starlette.exceptions.HTTPException):

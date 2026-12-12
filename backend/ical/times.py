@@ -1,6 +1,7 @@
 """Date and time values: conversion to UTC ranges and iCalendar text."""
 
 import datetime as dt
+import functools
 import re
 import zoneinfo
 
@@ -126,6 +127,7 @@ def timezone_by_id(tzid: str) -> dt.tzinfo | None:
     return None
 
 
+@functools.lru_cache(maxsize=1024)  # building one takes milliseconds, and objects may name many
 def vtimezone(tzid: str) -> str:
   """An iCalendar object holding the VTIMEZONE of an IANA timezone.
 

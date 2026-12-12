@@ -2,6 +2,7 @@
 
 import dataclasses
 import datetime as dt
+import re
 from collections.abc import Awaitable, Callable, Iterable
 
 import sqlalchemy as sa
@@ -54,6 +55,7 @@ class LiveProperty:
   in_allprop: bool = False
 
 
+MAX_REQUESTED = 500
 LIVE: dict[str, LiveProperty] = {}
 
 
@@ -497,7 +499,10 @@ def _text_property(tag: str, attribute: str, *kinds: CollectionKind) -> None:
     collection = _own_kind(resource, *kinds)
     if collection is None or resource.binding is not None:
       raise DavError(403, 'not possible here', dav('cannot-modify-protected-property'))
-    setattr(collection, attribute, xml.text_of(value))
+    text = xml.text_of(value)
+    if len(text) > quotas.MAX_PROPERTY_BYTES:
+      raise quotas.exceeded('the property is too long')
+    setattr(collection, attribute, text)
 
   LIVE[tag] = LiveProperty(get, change)
 
@@ -533,7 +538,7 @@ async def _calendar_order(_ctx: Context, resource: Resource) -> Element | None:
 @_setter(apple('calendar-order'))
 async def _set_calendar_order(_ctx: Context, resource: Resource, value: Element | None) -> None:
   text = xml.text_of(value) or '0'
-  if not text.lstrip('-').isdigit() or len(text) > 9:
+  if not re.fullmatch(r'-?[0-9]{1,8}', text):
     raise DavError(409, 'the order is a number')
   if resource.binding is None and resource.collection is not None:
     resource.collection.sort_order = int(text)
@@ -672,7 +677,7 @@ class PropRequest:
       The request.
 
     Raises:
-      DavError: 400 if none of them is present.
+      DavError: 400 if none of them is present, or for very many properties.
     """
     if node is None:
       return cls(allprop=True)
@@ -684,7 +689,10 @@ class PropRequest:
     prop = xml.child(node, dav('prop'))
     if prop is None:
       raise DavError(400, 'expected prop, allprop or propname')
-    return cls(tuple(dict.fromkeys(xml.name_of(item) for item in prop)))
+    names = tuple(dict.fromkeys(xml.name_of(item) for item in prop))
+    if len(names) > MAX_REQUESTED:  # every resource of the answer names them all
+      raise DavError(400, f'at most {MAX_REQUESTED} properties can be requested')
+    return cls(names)
 
 
 async def read(ctx: Context, resource: Resource, request: PropRequest, extra: Iterable[Element] = ()) -> PropStat:

@@ -155,6 +155,7 @@ async def test_calculations_leave_the_event_loop_free() -> None:
 async def test_all_calculations_of_a_request_share_one_limit() -> None:
   tree = ical.parse_tree(calendar('BEGIN:VEVENT', 'UID:a', 'DTSTAMP:20260101T000000Z', 'DTSTART:20260101T000000Z', 'RRULE:FREQ=DAILY', 'END:VEVENT'))
   start = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
+  ical.new_budget()
   await compute.run(ical.instances, tree, start, start + dt.timedelta(days=30))
   used = ical.budget().spent
   assert used > 0
@@ -164,6 +165,15 @@ async def test_all_calculations_of_a_request_share_one_limit() -> None:
   ical.budget().spent = ical.MAX_CALCULATION + 1
   with pytest.raises(ical.TooManyInstancesError):
     await compute.run(ical.instances, tree, start, start + dt.timedelta(days=30))
+
+
+async def test_requests_do_not_share_their_time(alice: Dav) -> None:
+  await alice.put(f'{CALENDAR}a.ics', event('a', rrule='FREQ=DAILY'))
+  ical.new_budget()
+  ical.budget().spent = ical.MAX_CALCULATION + 1  # as if it had been created before the request
+  window = '<C:time-range start="20260301T000000Z" end="20260401T000000Z"/>'
+  body = f'<C:calendar-query><D:prop><D:getetag/></D:prop><C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VEVENT">{window}</C:comp-filter></C:comp-filter></C:filter></C:calendar-query>'
+  assert (await alice.report(CALENDAR, body)).status == 207
 
 
 # --- input --------------------------------------------------------------------------------------------------------------

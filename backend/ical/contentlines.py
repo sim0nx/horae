@@ -4,7 +4,6 @@ Objects are stored and returned exactly as received. Where the server has to loo
 partial retrieval, scheduling), it works on this tree: unknown properties and parameters survive unchanged.
 """
 
-import copy
 import dataclasses
 import re
 from collections.abc import Iterator
@@ -14,6 +13,8 @@ MAX_DEPTH = 8
 _NAME = re.compile(r'^(?:([A-Za-z0-9-]+)\.)?([A-Za-z0-9-]+)')
 _PARAM_NAME = re.compile(r'[A-Za-z0-9-]+')
 _CONTROL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
+# what XML cannot hold besides control characters; only refused for new objects, so that old ones stay readable
+_NOT_XML = re.compile(r'[\ud800-\udfff\ufffe\uffff]')
 _CARET = {'^n': '\n', '^^': '^', "^'": '"'}
 _TEXT_ESCAPES = {'\\n': '\n', '\\N': '\n', '\\,': ',', r'\;': ';', '\\\\': '\\'}
 
@@ -134,7 +135,8 @@ class Component:
     Returns:
       The copy.
     """
-    return copy.deepcopy(self)
+    props = [Prop(prop.name, prop.value, {name: list(values) for name, values in prop.params.items()}, prop.group) for prop in self.props]
+    return Component(self.name, props, [child.copy() for child in self.children])
 
 
 def unescape(value: str) -> str:
@@ -159,6 +161,19 @@ def escape(text: str) -> str:
     The raw value.
   """
   return text.replace('\\', '\\\\').replace(';', r'\;').replace(',', '\\,').replace('\r\n', '\\n').replace('\n', '\\n')
+
+
+def check_characters(text: str) -> None:
+  """Refuse characters that DAV answers cannot contain: the object would break them for everybody who gets it.
+
+  Args:
+    text: iCalendar or vCard data to be stored.
+
+  Raises:
+    ContentLineError: If there is one.
+  """
+  if _NOT_XML.search(text):
+    raise ContentLineError('the data contains characters that are not allowed')
 
 
 def _unfold(text: str) -> Iterator[str]:

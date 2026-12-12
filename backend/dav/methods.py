@@ -22,7 +22,7 @@ from backend.db.base import utcnow
 from backend.db.models import Collection, CollectionKind, Item
 from backend.ical import calendar as ical
 from backend.ical import freebusy, times
-from backend.services import collections, items, quotas, scheduling, transfer
+from backend.services import collections, compute, groups, items, quotas, scheduling, transfer
 from backend.services import freebusy as freebusy_service
 
 DAV_CLASSES = '1, 2, 3, access-control, extended-mkcol, bind, calendar-access, calendar-schedule, calendar-auto-schedule, addressbook'
@@ -164,7 +164,7 @@ async def busy_file(ctx: Context, calendars: list[Collection]) -> fastapi.Respon
   try:
     start = times.parse_utc(query['start']) if 'start' in query else now - FREE_BUSY_PAST
     end = times.parse_utc(query['end']) if 'end' in query else max(start, now) + FREE_BUSY_FUTURE
-  except ValueError as exc:
+  except (ValueError, OverflowError) as exc:
     raise DavError(400, str(exc)) from exc
   if not start < end <= start + dt.timedelta(days=3 * 366):
     raise DavError(400, 'invalid time window')
@@ -193,7 +193,7 @@ async def _store(ctx: Context, parent: Resource, name: str) -> fastapi.Response:
   if collection.kind in collections.SCHEDULING_KINDS:
     raise DavError(403, 'scheduling collections are filled by the server')
   sent = _decoded(ctx, collection)
-  data = ical.with_timezones(sent) if collection.kind == CollectionKind.CALENDAR else sent
+  data = await compute.run(ical.with_timezones, sent) if collection.kind == CollectionKind.CALENDAR else sent
   mask = await ctx.privileges(parent)
   seq = await items.lock_collection(ctx.session, collection)
   target = resources.object_in(parent, name, await items.find(ctx.session, collection, name))
@@ -453,6 +453,7 @@ async def mkcol(ctx: Context) -> fastapi.Response:
   stats = await properties.write(ctx, created, [(tag, value) for tag, value in changes if tag not in handled])
   headers = {'Cache-Control': 'no-cache', 'Location': resource.url}
   if not stats.failed:
+    await groups.show_to_members(ctx.session, collection, ctx.settings.dav)
     return fastapi.Response(status_code=201, headers=headers)
   # RFC 5689 §3: nothing is created; the status of the response is that of the first real failure
   propstats = [node for node in xml.response(resource.url, stats) if node.tag == dav('propstat')]
@@ -467,7 +468,10 @@ def _destination(ctx: Context) -> str:
   value = ctx.header('destination')
   if value is None:
     raise DavError(400, 'the Destination header is missing')
-  parts = urllib.parse.urlsplit(value)
+  try:
+    parts = urllib.parse.urlsplit(value)
+  except ValueError as exc:
+    raise DavError(400, 'invalid Destination') from exc
   if parts.netloc and parts.netloc.lower() != (ctx.header('host') or '').lower():
     raise DavError(502, 'the destination is on another server')
   return parts.path

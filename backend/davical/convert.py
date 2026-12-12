@@ -354,7 +354,7 @@ class Conversion:
       return None
     # old clients left out what the standards demand (UID, DTSTAMP), or put several events into one object
     try:
-      parts = transfer.split(row, entry.data)
+      parts = transfer.split(row.kind, entry.data)
     except DavError:
       return problem
     if [part.data for part in parts] == [exact]:
@@ -394,10 +394,10 @@ class Conversion:
       row = self._principals[source.id]
       own = [(path, item) for path, item in by_path.items() if item.owner_id == row.id and 'VEVENT' in item.components]
       chosen = [item for path, item in own if source.default_calendar and path in urllib.parse.unquote(source.default_calendar)]
+      if source.kind == Kind.GROUP:  # gets no invitations
+        continue
       if own:  # else the oldest one
         row.default_calendar_id = (chosen or [item for _, item in own])[0].id
-      if source.kind == Kind.GROUP:
-        continue
       for kind, name in ((CollectionKind.CALENDAR, self.settings.default_calendar), (CollectionKind.ADDRESSBOOK, self.settings.default_addressbook)):
         needed = kind == CollectionKind.CALENDAR or source.kind == Kind.PERSON
         if needed and name and not await collections.owned(self.session, row, kind):
@@ -468,6 +468,8 @@ class Conversion:
       if binding.name and binding.name != row.display_name:
         bound.display_name = binding.name[:200]
       self.report.counts['shared collections shown in homes'] += 1
+    for row in self._collections.values():
+      await groups.show_to_members(self.session, row, self.settings)  # those who may read it
     if external:
       self.report.warnings.append(f'{external} subscriptions to calendars on other servers')
 

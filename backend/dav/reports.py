@@ -3,7 +3,8 @@
 import dataclasses
 import datetime as dt
 import itertools
-from collections.abc import AsyncIterator, Awaitable, Callable
+import re
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 
 import fastapi
 import sqlalchemy as sa
@@ -33,6 +34,9 @@ CALENDAR_HOLDERS = frozenset({CollectionKind.CALENDAR, CollectionKind.INBOX})
 
 
 MAX_FILTER_ELEMENTS = 500
+MAX_EXPANDED = 1000  # resources in one expand-property: groups and their members multiply with every level
+MAX_ANSWER_BYTES = 100 * 1024 * 1024  # calendar or address data in one answer
+_NAME = re.compile(r'[^\W\d][\w.-]*')
 
 
 def _time_range(node: Element | None) -> TimeRange | None:
@@ -46,6 +50,10 @@ def _time_range(node: Element | None) -> TimeRange | None:
   if (start is None and end is None) or window.start >= window.end:
     raise calendar_condition('valid-filter', 'a time-range needs a start before its end')
   return window
+
+
+def _number(text: str) -> int | None:
+  return int(text) if re.fullmatch(r'[0-9]{1,9}', text) else None
 
 
 def _flag(node: Element, name: str) -> bool:
@@ -171,10 +179,15 @@ class _Answer:
   ctx: Context
   request: PropRequest
   nodes: list[Element] = dataclasses.field(default_factory=list)
+  size: int = 0
 
   async def add(self, resource: Resource, extra: tuple[Element, ...] = ()) -> None:
+    self.size += sum(len(node.text or '') for node in extra)
     stats = await properties.read(self.ctx, resource, self.request, extra)
     self.nodes.append(xml.response(resource.url, stats, minimal=self.ctx.prefers('return', 'minimal')))
+
+  def is_full(self, limit: int) -> bool:
+    return len(self.nodes) >= limit or self.size >= MAX_ANSWER_BYTES
 
   def truncated(self, url: str) -> None:
     # RFC 4791 §7.8, RFC 6352 §8.6.1, RFC 6578 §3.6
@@ -254,7 +267,7 @@ async def calendar_query(ctx: Context, resource: Resource, root: Element) -> fas
     timezone = _query_timezone(root, target.need_collection().timezone)
     conditions = [freebusy_service.in_range(window.start, window.end) for window in windows]
     async for candidate in _matching(ctx, await _candidates(ctx, target, *conditions), node, timezone):
-      if len(answer.nodes) >= limit:
+      if answer.is_full(limit):
         answer.truncated(resource.url)
         return answer.document()
       await answer.add(candidate, (await _calendar_data(ctx, candidate, data, timezone),) if data is not None else ())
@@ -264,7 +277,7 @@ async def calendar_query(ctx: Context, resource: Resource, root: Element) -> fas
 async def _multiget(
   ctx: Context, resource: Resource, root: Element, kinds: frozenset[CollectionKind], data: Callable[[Resource], Awaitable[tuple[Element, ...]]]
 ) -> fastapi.Response:
-  links = [xml.text_of(node) for node in xml.children(root, dav('href'))]
+  links = list(dict.fromkeys(xml.text_of(node) for node in xml.children(root, dav('href'))))
   if not links:
     raise DavError(400, 'the report needs at least one href')
   if len(links) > ctx.settings.dav.max_multiget:
@@ -297,6 +310,9 @@ async def _multiget(
     item = await ctx.session.scalar(sa.select(Item).where(Item.collection_id == parent.collection.id, Item.name == segments[-1]))
     if item is None:
       answer.nodes.append(xml.status_response(link, 404))
+      continue
+    if answer.is_full(len(links) + 1):
+      answer.nodes.append(xml.status_response(link, 507))
       continue
     member = resources.object_in(parent, item.name, item)
     await answer.add(member, await data(member))
@@ -394,8 +410,8 @@ async def addressbook_query(ctx: Context, resource: Resource, root: Element) -> 
   any_of = (node.get('test') or 'anyof') == 'anyof'
   limit = ctx.settings.dav.max_results
   count = xml.child(limits, card('nresults')) if (limits := xml.child(root, card('limit'))) is not None else None
-  if count is not None and xml.text_of(count).isdigit():
-    limit = min(limit, int(xml.text_of(count)))
+  if count is not None and (number := _number(xml.text_of(count))) is not None:
+    limit = min(limit, number)
   build = _address_request(root)
   answer = _Answer(ctx, PropRequest.of(root))
   for target in await _collections_for(ctx, resource, frozenset({CollectionKind.ADDRESSBOOK})):
@@ -404,7 +420,7 @@ async def addressbook_query(ctx: Context, resource: Resource, root: Element) -> 
       text = (await content.load(ctx, candidate)).text
       if not filters.matches_card(wanted, vcard.parse_card(text), any_of=any_of):
         continue
-      if len(answer.nodes) >= limit:
+      if answer.is_full(limit):
         answer.truncated(resource.url)
         return answer.document()
       await answer.add(candidate, (build(text),) if build is not None else ())
@@ -459,8 +475,8 @@ async def sync_collection(ctx: Context, resource: Resource, root: Element) -> fa
   limit = ctx.settings.dav.max_results
   node = xml.child(root, dav('limit'))
   wanted = xml.text_of(xml.child(node, dav('nresults'))) if node is not None else ''
-  if wanted.isdigit() and int(wanted) > 0:
-    limit = min(limit, int(wanted))
+  if (number := _number(wanted)) is not None and number > 0:
+    limit = min(limit, number)
 
   changed = sa.select(Item).where(Item.collection_id == collection.id, Item.seq > since).order_by(Item.seq).limit(limit + 1)
   rows: list[Item | Tombstone] = list((await ctx.session.scalars(changed)).all())
@@ -611,12 +627,16 @@ async def expand_property(ctx: Context, resource: Resource, root: Element) -> fa
   Returns:
     The properties, with the resources they link to expanded in place.
   """
-  return document(xml.multistatus([await _expanded(ctx, resource, root, depth=0)]))
+  return document(xml.multistatus([await _expanded(ctx, resource, root, 0, itertools.count(1))]))
 
 
-async def _expanded(ctx: Context, resource: Resource, node: Element, depth: int) -> Element:
+async def _expanded(ctx: Context, resource: Resource, node: Element, depth: int, counter: Iterator[int]) -> Element:
   if depth > 5:
     raise DavError(403, 'the report is nested too deeply')
+  if next(counter) > MAX_EXPANDED:
+    raise DavError(403, 'the report covers too many resources', dav('number-of-matches-within-limits'))
+  if any(_NAME.fullmatch(item.get('name') or '') is None or set('{}') & set(item.get('namespace') or '') for item in xml.children(node, dav('property'))):
+    raise DavError(400, 'invalid property name')
   wanted = {f'{{{item.get("namespace") or "DAV:"}}}{item.get("name")}': item for item in xml.children(node, dav('property'))}
   stats = await properties.read(ctx, resource, PropRequest(tuple(wanted)))
   for prop in stats.found:
@@ -629,7 +649,7 @@ async def _expanded(ctx: Context, resource: Resource, node: Element, depth: int)
       except DavError:
         continue
       if await ctx.privileges(target) & Privilege.READ_CONTENT:
-        prop.replace(link, await _expanded(ctx, target, nested, depth + 1))
+        prop.replace(link, await _expanded(ctx, target, nested, depth + 1, counter))
   return xml.response(resource.url, stats, minimal=ctx.prefers('return', 'minimal'))
 
 

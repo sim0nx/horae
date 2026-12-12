@@ -82,6 +82,9 @@ async def _run(request: fastapi.Request, database: Database, body: bytes) -> fas
       await session.rollback()
       logger.warning('conflicting write on %s %s', request.method, request.url.path)
       return error_response(DavError(409, 'another request changed this resource at the same time'))
+    except sqlalchemy.exc.DataError:  # e.g. a NUL character in the user name
+      await session.rollback()
+      return error_response(DavError(400, 'a value is not possible here'))
     except BaseException:
       await session.rollback()
       raise

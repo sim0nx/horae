@@ -190,7 +190,9 @@ async def test_nobody_gets_more_access_than_before(davical: str, session: AsyncS
 
   dora = await principal(session, 'dora')
   bound = {binding.name: (binding.collection.display_name, binding.display_name) for binding in await collections.bindings_of(session, dora)}
+  of_groups = [bound.pop(name)[0] for name in list(bound) if name.startswith('shared-')]
   assert bound == {'anna': ('Anna', 'Boss'), 'ben': ('Ben', None)}
+  assert of_groups == ['Holidays']  # she is a member of the office, which owns it
   assert await level('dora', 'ben', 'home') == read  # the ticket of her binding became a grant
 
 

@@ -1,6 +1,7 @@
 """XML of WebDAV requests and responses (lxml, without DTDs, entities or network access)."""
 
 import dataclasses
+import re
 from collections.abc import Iterable
 
 from lxml import etree
@@ -13,6 +14,9 @@ APPLE_NS = 'http://apple.com/ns/ical/'
 NSMAP = {'D': DAV_NS, 'C': CALDAV_NS, 'A': CARDDAV_NS, 'CS': CALSERVER_NS, 'I': APPLE_NS}
 MEDIA_TYPE = 'application/xml; charset=utf-8'
 MAX_DEPTH = 50
+
+# what XML 1.0 §2.2 allows; names come from the JSON API and from single sign-on too
+_NOT_XML = re.compile('[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]')
 
 Element = etree._Element  # noqa: SLF001  # lxml has no public name for the element type
 
@@ -95,7 +99,7 @@ def element(tag: str, *children: Element, text: str | None = None, **attributes:
   """
   node = etree.Element(tag, {name.replace('_', '-'): value for name, value in attributes.items()}, nsmap=NSMAP)
   if text is not None:
-    node.text = text
+    node.text = _NOT_XML.sub('\ufffd', text)  # one bad character must not make the whole answer fail
   for child in children:
     node.append(child)
   return node

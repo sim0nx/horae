@@ -148,9 +148,9 @@ class EventIn(Strict):
   status: EventStatus = EventStatus.CONFIRMED
   transparent: bool = False
   visibility: Visibility = Visibility.PUBLIC
-  categories: list[Short] = pydantic.Field(default_factory=list)
-  alarms: list[Annotated[int, pydantic.Field(ge=0, le=525_600)]] = pydantic.Field(default_factory=list)
-  attendees: list[AttendeeIn] = pydantic.Field(default_factory=list)
+  categories: list[Short] = pydantic.Field(default_factory=list, max_length=200)
+  alarms: list[Annotated[int, pydantic.Field(ge=0, le=525_600)]] = pydantic.Field(default_factory=list, max_length=50)
+  attendees: list[AttendeeIn] = pydantic.Field(default_factory=list, max_length=10000)
 
   def _moment(self, text: str) -> times.Moment:
     try:

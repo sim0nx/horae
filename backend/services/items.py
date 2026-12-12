@@ -308,7 +308,7 @@ def parse_sync_token(collection: Collection, token: str) -> int:
   """
   prefix = f'data:,{collection.id}/'
   number = token.removeprefix(prefix)
-  if token.startswith(prefix) and number.isascii() and number.isdigit():
+  if token.startswith(prefix) and number.isascii() and number.isdigit() and len(number) < 19:
     seq = int(number)
     if collection.sync_floor <= seq <= collection.sync_seq:
       return seq

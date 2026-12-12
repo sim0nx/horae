@@ -167,17 +167,18 @@ def view_for(tree: Component, address: str) -> Component | None:
   Returns:
     A new VCALENDAR, or None if the attendee is not invited at all.
   """
-  result = Component('VCALENDAR', [prop for prop in tree.copy().props if prop.name != 'METHOD'])
+  result = Component('VCALENDAR', [prop for prop in tree.props if prop.name != 'METHOD'])
   master: Component | None = None
   uninvited: list[Prop] = []
-  for child in tree.copy().children:
-    if child.name == 'VTIMEZONE':
-      result.children.append(child)
+  for original in tree.children:  # only what the attendee gets is copied: this runs for every one of them
+    if original.name == 'VTIMEZONE':
+      result.children.append(original)
       continue
-    if attendee(child, address) is None:
-      if (recurrence_id := child.get('RECURRENCE-ID')) is not None:
+    if attendee(original, address) is None:
+      if (recurrence_id := original.get('RECURRENCE-ID')) is not None:
         uninvited.append(recurrence_id)
       continue
+    child = original.copy()
     child.children = [item for item in child.children if item.name != 'VALARM']
     for prop in [*child.all('ATTENDEE'), *child.all('ORGANIZER')]:
       for name in SCHEDULING_PARAMS:
@@ -349,6 +350,30 @@ def reply(tree: Component, address: str, status: dict[str, str], now: dt.datetim
   return result
 
 
+def takes_place(tree: Component, key: str) -> bool:
+  """Whether a series has an instance with a certain original start.
+
+  Args:
+    tree: The VCALENDAR.
+    key: `recurrence_key` of the instance.
+
+  Returns:
+    False for any other date: an attendee must not add instances to a meeting by answering for them.
+  """
+  try:
+    moment = dt.datetime.strptime(key.removesuffix('Z'), '%Y%m%d' if len(key) == 8 else '%Y%m%dT%H%M%S').replace(tzinfo=dt.UTC)
+    window = moment - dt.timedelta(days=2), moment + dt.timedelta(days=2)
+  except (ValueError, OverflowError):
+    return False
+
+  def written(value: times.Moment) -> str:
+    if not isinstance(value, dt.datetime):
+      return value.strftime('%Y%m%d')
+    return times.format_utc(value) if key.endswith('Z') and value.tzinfo is not None else value.strftime('%Y%m%dT%H%M%S')
+
+  return any(item.recurrence_id is not None and written(item.recurrence_id) == key for item in ical.instances(tree, *window))
+
+
 def apply_reply(tree: Component, address: str, status: dict[str, str]) -> bool:
   """Enter an attendee's answers into the organizer's object.
 
@@ -364,7 +389,7 @@ def apply_reply(tree: Component, address: str, status: dict[str, str]) -> bool:
   for key, value in status.items():
     components = by_recurrence(tree)
     component = components.get(key)
-    if component is None and (master := components.get('')) is not None:
+    if component is None and (master := components.get('')) is not None and takes_place(tree, key):
       component = new_override(tree, master, key)
     own = attendee(component, address) if component is not None else None
     if own is None:

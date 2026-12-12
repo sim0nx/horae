@@ -53,6 +53,7 @@ MAX_OVERLAPPING = 1500
 MAX_INVITED_PAST = 10_000
 MAX_INVITED_PER_DAY = 16
 MAX_INVITED_RDATES = 500
+MAX_INVITED_BYTES = 128 * 1024  # it is stored twice for every recipient
 MIN_DATE = dt.datetime(1900, 1, 1, tzinfo=dt.UTC)
 MAX_DATE = dt.datetime(2200, 1, 1, tzinfo=dt.UTC)
 _BEGIN = re.compile(r'^BEGIN:', re.IGNORECASE | re.MULTILINE)
@@ -476,6 +477,8 @@ def is_costly(tree: Component) -> bool:
   Returns:
     True if it has many more instances than a meeting.
   """
+  if len(contentlines.serialize(tree)) > MAX_INVITED_BYTES:
+    return True
   now = dt.datetime.now(dt.UTC)
   for item in to_icalendar(tree).walk():
     limits = span(item) if item.name in MAIN_COMPONENTS else None
@@ -523,6 +526,10 @@ def validate(text: str, *, max_attendees: int | None = None) -> CalendarObject:
   Raises:
     InvalidCalendarError: Naming the violated precondition.
   """
+  try:
+    contentlines.check_characters(text)
+  except contentlines.ContentLineError as exc:
+    raise InvalidCalendarError(str(exc)) from exc
   tree = parse_tree(text)
   component, uid = _check_structure(tree)
   if component not in ALL_COMPONENTS:
@@ -625,6 +632,11 @@ class Budget:
   """
 
   spent: float = 0.0
+
+
+def new_budget() -> None:
+  """Start counting again; called at the start of every request, so that requests never share their time."""
+  _budget.set(Budget())
 
 
 def budget() -> Budget:

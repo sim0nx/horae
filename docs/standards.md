@@ -50,6 +50,9 @@ sender sees the schedule status 5.1.
 Every owner has a [limit](configuration.md) of collections, objects and stored data; beyond it requests are answered with 507
 and `DAV:quota-not-exceeded` (RFC 4331 §6). An inbox keeps the latest 1,000 messages.
 
+An answer holds at most 100 MB of calendar or address data; the rest is reported with 507, as for too many results. Invitations
+of more than 128 KB are not delivered, and an answer to an invitation counts only for dates the meeting really has.
+
 ## Not implemented
 
 - Invitations by e-mail (iMIP, RFC 6047) and between servers. Attendees without an account on this server get the

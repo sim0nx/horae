@@ -1,19 +1,23 @@
 <script setup lang="ts">
-import { mdiAccountGroup, mdiDelete, mdiPencil } from '@mdi/js'
+import { mdiAccountGroup, mdiBookAccount, mdiCalendar, mdiDelete, mdiPencil, mdiPlus } from '@mdi/js'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { api, errorMessage } from '@/api/client'
 import type { Group, GroupMember, ServiceAccount, UserList } from '@/api/types'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import CreateCollectionDialog from '@/components/CreateCollectionDialog.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import PageHeader from '@/components/PageHeader.vue'
+import { colorOf } from '@/composables/calendar'
 import { useFormat } from '@/composables/format'
 import { requiredLabel } from '@/composables/required'
+import { useAuthStore } from '@/stores/auth'
 import { useNotifyStore } from '@/stores/notify'
 
 /** Groups of users and service accounts; calendars are shared with whole groups, and groups own calendars themselves. */
 const { t } = useI18n()
+const auth = useAuthStore()
 const notify = useNotifyStore()
 const { date } = useFormat()
 
@@ -25,6 +29,7 @@ const headers = computed(() => [
   { title: t('admin.groups.name'), key: 'name' },
   { title: t('admin.groups.description'), key: 'description', sortable: false },
   { title: t('admin.groups.members'), key: 'members', sortable: false },
+  { title: t('admin.groups.owned'), key: 'collections', sortable: false },
   { title: t('admin.created'), key: 'created_at' },
   { title: '', key: 'actions', sortable: false, align: 'end' as const },
 ])
@@ -46,6 +51,7 @@ const editOpen = ref(false)
 const editing = ref<Group | null>(null)
 const name = ref('')
 const description = ref('')
+const withCalendar = ref(true)
 const busy = ref(false)
 const error = ref('')
 
@@ -53,6 +59,7 @@ function openEdit(group: Group | null): void {
   editing.value = group
   name.value = group?.name ?? ''
   description.value = group?.description ?? ''
+  withCalendar.value = true
   error.value = ''
   editOpen.value = true
 }
@@ -63,7 +70,7 @@ async function save(): Promise<void> {
   try {
     const body = { name: name.value.trim(), description: description.value }
     if (editing.value) await api.patch(`/groups/${editing.value.id}`, body)
-    else await api.post('/groups', body)
+    else await api.post('/groups', { ...body, calendar: withCalendar.value ? body.name : '' })
     notify.success(t('admin.groups.saved'))
     editOpen.value = false
     await load()
@@ -81,6 +88,21 @@ async function remove(): Promise<void> {
   if (!toDelete.value) return
   await api.delete(`/groups/${toDelete.value.id}`)
   notify.success(t('admin.groups.deleted'))
+  await load()
+}
+
+// --- calendars and address books ---------------------------------------------------------------------------------------
+const createFor = ref<Group | null>(null)
+const createOpen = ref(false)
+const owners = computed(() => (createFor.value ? [{ id: createFor.value.principal_id, title: createFor.value.name }] : []))
+
+function openCreate(group: Group): void {
+  createFor.value = group
+  createOpen.value = true
+}
+
+async function created(): Promise<void> {
+  notify.success(t('collections.saved'))
   await load()
 }
 
@@ -161,6 +183,7 @@ async function removeMember(group: Group, member: GroupMember): Promise<void> {
   <v-card v-else>
     <v-data-table v-model:expanded="expanded" :headers="headers" :items="groups" :loading="loading" item-value="id" show-expand>
       <template #[`item.members`]="{ value }">{{ value.length }}</template>
+      <template #[`item.collections`]="{ value }">{{ value.length }}</template>
       <template #[`item.created_at`]="{ value }">{{ date(value) }}</template>
       <template #[`item.actions`]="{ item }">
         <v-btn variant="text" size="small" @click="memberFor = item">{{ t('admin.groups.addMember') }}</v-btn>
@@ -170,12 +193,28 @@ async function removeMember(group: Group, member: GroupMember): Promise<void> {
       <template #expanded-row="{ columns, item }">
         <tr>
           <td :colspan="columns.length" class="pa-4">
+            <h3 class="text-subtitle-2 mb-2">{{ t('admin.groups.members') }}</h3>
             <p v-if="!item.members.length" class="text-medium-emphasis">{{ t('admin.groups.noMembers') }}</p>
             <div class="d-flex flex-wrap ga-2">
               <v-chip v-for="member in item.members" :key="member.id" closable @click:close="removeMember(item, member)">
                 {{ member.label }}
                 <span v-if="member.service_account_id" class="text-medium-emphasis ml-1">({{ t('admin.memberKinds.service_account') }})</span>
               </v-chip>
+            </div>
+            <h3 class="text-subtitle-2 mt-4 mb-2">{{ t('collections.title') }}</h3>
+            <p v-if="!item.collections.length" class="text-medium-emphasis">{{ t('admin.groups.noCollections') }}</p>
+            <div class="d-flex flex-wrap align-center ga-2">
+              <v-chip
+                v-for="collection in item.collections"
+                :key="collection.id"
+                :to="auth.can('collection.manage') ? { name: 'collection', params: { id: collection.id } } : undefined"
+              >
+                <v-icon start :icon="collection.kind === 'calendar' ? mdiCalendar : mdiBookAccount" :color="colorOf(collection)" />
+                {{ collection.display_name }}
+              </v-chip>
+              <v-btn v-if="auth.can('collection.manage')" variant="text" size="small" :prepend-icon="mdiPlus" @click="openCreate(item)">
+                {{ t('collections.createTitle') }}
+              </v-btn>
             </div>
           </td>
         </tr>
@@ -197,6 +236,7 @@ async function removeMember(group: Group, member: GroupMember): Promise<void> {
             class="mb-2"
           />
           <v-text-field v-model="description" :label="t('admin.groups.description')" maxlength="500" />
+          <v-checkbox v-if="!editing" v-model="withCalendar" :label="t('admin.groups.withCalendar')" hide-details />
         </v-card-text>
         <v-card-actions>
           <v-spacer />
@@ -232,6 +272,8 @@ async function removeMember(group: Group, member: GroupMember): Promise<void> {
       </v-form>
     </v-card>
   </v-dialog>
+
+  <create-collection-dialog v-model="createOpen" :owners="owners" @created="created" />
 
   <confirm-dialog
     v-model="deleteOpen"

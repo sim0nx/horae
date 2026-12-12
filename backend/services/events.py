@@ -27,7 +27,7 @@ from backend.settings import DavSettings
 
 UTC_NAME = 'UTC'
 _RRULE = re.compile(r'^FREQ=[A-Z]+(;[A-Z]+=[A-Za-z0-9,+:-]+)*$')
-_ALARM = re.compile(r'^-PT?(\d+)([MHDW])$')
+_ALARM = re.compile(r'^-PT?([0-9]{1,8})([MHDW])$')
 _ALARM_MINUTES = {'M': 1, 'H': 60, 'D': 1440, 'W': 10080}
 CUTYPES = {DavPrincipalKind.ROOM: 'ROOM', DavPrincipalKind.RESOURCE: 'RESOURCE', DavPrincipalKind.GROUP: 'GROUP'}
 
@@ -551,7 +551,7 @@ def _touch(component: Component, *, significant: bool) -> None:
   component.set('LAST-MODIFIED', now)
   sequence = component.value('SEQUENCE').strip()
   if significant:
-    component.set('SEQUENCE', str(int(sequence) + 1 if sequence.isdigit() else 0))
+    component.set('SEQUENCE', str(int(sequence) + 1 if re.fullmatch(r'[0-9]{1,9}', sequence) else 0))
 
 
 def _add_timezones(tree: Component) -> None:

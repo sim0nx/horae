@@ -1,0 +1,1 @@
+import{Yn as e,mr as t}from"./index-BlPKoB6V.js";function n(n,r,i){return Object.keys(n).filter(e=>t(e)&&e.endsWith(r)).reduce((t,a)=>(t[a.slice(0,-r.length)]=t=>e(n[a],t,i(t)),t),{})}export{n as t};

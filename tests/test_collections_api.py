@@ -1,5 +1,7 @@
 """The JSON API for calendars and address books: listing, sharing, import and export, principals."""
 
+from typing import Any
+
 import fastapi
 import httpx2
 import pytest
@@ -183,6 +185,42 @@ async def test_collections_of_a_group(client: httpx2.AsyncClient, db: AsyncSessi
   created = await client.post(API, json=body)
   assert (created.status_code, created.json()['can_write'], created.json()['is_owner']) == (201, True, False)
   assert (await client.get('/api/v1/principals/me')).json()['groups'][0]['name'] == 'team'
+
+
+async def test_members_find_the_calendars_of_their_group_on_their_devices(
+  app: fastapi.FastAPI, client: httpx2.AsyncClient, db: AsyncSession, ben: User
+) -> None:
+  admin = await make_user(db, 'admin@example.org', BuiltinRole.ADMIN)
+  act_as(app, admin)
+  created = await client.post('/api/v1/groups', json={'name': 'team', 'calendar': 'Team'})
+  assert created.status_code == 201
+  group = created.json()
+  assert [row['display_name'] for row in group['collections']] == ['Team']
+  member = await client.post(f'/api/v1/groups/{group["id"]}/members', json={'user_id': str(ben.id)})
+  assert member.status_code == 201
+  # an admin who is no member can add another one
+  later = await client.post(API, json={'kind': 'addressbook', 'display_name': 'Customers', 'owner_id': group['principal_id']})
+  assert later.status_code == 201
+
+  def bound(rows: list[dict[str, Any]]) -> dict[str, bool]:
+    return {row['display_name']: row['bound'] for row in rows if not row['is_owner']}
+
+  act_as(app, ben)
+  assert bound((await client.get(API)).json()) == {'Team': True, 'Customers': True}
+
+  # hidden by the member: stays hidden
+  first = group['collections'][0]['id']
+  assert (await client.delete(f'{API}/{first}/binding')).status_code == 204
+  assert bound((await client.get(API)).json()) == {'Team': False, 'Customers': True}
+
+  # the first calendar of a group can be deleted: groups get no invitations
+  act_as(app, admin)
+  assert (await client.delete(f'{API}/{first}')).status_code == 204
+
+  # nothing is left of it after leaving the group
+  assert (await client.delete(f'/api/v1/groups/{group["id"]}/members/{member.json()["id"]}')).status_code == 204
+  act_as(app, ben)
+  assert bound((await client.get(API)).json()) == {}
 
 
 async def test_access_to_everything(app: fastapi.FastAPI, client: httpx2.AsyncClient, ann: User, ben: User) -> None:

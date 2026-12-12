@@ -6,6 +6,7 @@ import logging
 import fastapi
 import fastapi.exception_handlers
 import fastapi.exceptions
+import sqlalchemy.exc
 import starlette.exceptions
 
 from backend.api.hardening import DEFAULT_HEADERS
@@ -76,6 +77,10 @@ def install(app: fastapi.FastAPI) -> None:
     condition = exc.condition.rpartition('}')[2] if exc.condition is not None else None
     extensions = {'condition': condition} if condition is not None else {}
     return problem_response(exc.status, http.HTTPStatus(exc.status).phrase, exc.message, **extensions)
+
+  @app.exception_handler(sqlalchemy.exc.DataError)
+  async def _data(_request: fastapi.Request, _exc: sqlalchemy.exc.DataError) -> fastapi.responses.JSONResponse:
+    return problem_response(422, 'Validation failed', 'a value is not possible here')  # e.g. a NUL character or a huge number
 
   @app.exception_handler(starlette.exceptions.HTTPException)
   async def _http(_request: fastapi.Request, exc: starlette.exceptions.HTTPException) -> fastapi.responses.Response:

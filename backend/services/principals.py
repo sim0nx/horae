@@ -70,7 +70,8 @@ async def _create(session: AsyncSession, principal: DavPrincipal, *, calendar: s
     row = Collection(owner=principal, kind=CollectionKind.CALENDAR, name=DEFAULT_COLLECTION, display_name=calendar, components=list(DEFAULT_COMPONENTS))
     session.add(row)
     await session.flush()
-    principal.default_calendar_id = row.id
+    if schedules:
+      principal.default_calendar_id = row.id
   if addressbook:
     session.add(Collection(owner=principal, kind=CollectionKind.ADDRESSBOOK, name=DEFAULT_COLLECTION, display_name=addressbook))
   await session.flush()
@@ -94,19 +95,20 @@ async def create_for_user(session: AsyncSession, user: User, *, calendar: str, a
   return await _create(session, principal, calendar=calendar, addressbook=addressbook)
 
 
-async def create_for_group(session: AsyncSession, group: Group) -> DavPrincipal:
+async def create_for_group(session: AsyncSession, group: Group, *, calendar: str = '') -> DavPrincipal:
   """Create the principal of a new group; its members can read and write what the group owns.
 
   Args:
     session: The database session.
     group: The group (flushed).
+    calendar: Display name of the first calendar; '' = none.
 
   Returns:
     The principal.
   """
   name = await free_name(session, group.name)
   principal = DavPrincipal(name=name, kind=DavPrincipalKind.GROUP, display_name=group.name, description=group.description, group_id=group.id)
-  await _create(session, principal, calendar='', addressbook='')
+  await _create(session, principal, calendar=calendar, addressbook='')
   write = int(LEVEL_PRIVILEGES[AccessLevel.WRITE])
   session.add(Grant(owner_id=principal.id, grantee_kind=GranteeKind.PRINCIPAL, grantee_id=principal.id, privileges=write))
   await session.flush()

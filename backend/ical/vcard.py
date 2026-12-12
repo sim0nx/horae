@@ -82,6 +82,10 @@ def validate(text: str) -> AddressObject:
   Raises:
     InvalidCardError: Saying what is wrong.
   """
+  try:
+    contentlines.check_characters(text)
+  except contentlines.ContentLineError as exc:
+    raise InvalidCardError(str(exc)) from exc
   card = parse_card(text)
   version = card.value('VERSION').strip()
   if version not in VERSIONS:

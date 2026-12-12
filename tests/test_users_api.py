@@ -299,3 +299,15 @@ async def test_groups_need_user_manage(app: fastapi.FastAPI, client: httpx2.Asyn
 
   assert (await client.get('/api/v1/groups')).status_code == 403
   assert (await client.post('/api/v1/groups', json={'name': 'x'})).status_code == 403
+
+
+async def test_visitors_cannot_fill_the_audit_log(client: httpx2.AsyncClient, db: AsyncSession) -> None:
+  for url in ('/api/v1/events', '/api/v1/nothing', '/api/v1/users'):
+    assert (await client.post(url, json={})).status_code in {401, 404}
+  assert (await db.scalars(sa.select(AuditEvent))).all() == []
+
+  await client.post('/api/v1/auth/login', json={'email': 'nobody@example.org', 'password': 'wrong'})
+
+  assert [(event.action, event.actor_label, event.success) for event in (await db.scalars(sa.select(AuditEvent))).all()] == [
+    ('auth.login', 'nobody@example.org', False)
+  ]

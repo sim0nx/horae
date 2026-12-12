@@ -17,7 +17,7 @@ from backend.auth.principal import Principal
 from backend.db.models import ApiKey, ServiceAccount, User, UserStatus
 from backend.services import users as user_service
 from backend.settings import ApiKeySettings, Settings
-from tests.conftest import make_user
+from tests.conftest import STRONG_PASSWORD, make_key, make_user
 from tests.test_auth import browser, csrf, logged_in
 
 pytestmark = pytest.mark.anyio
@@ -161,6 +161,28 @@ async def test_failed_keys_are_throttled_per_ip(anonymous: httpx2.AsyncClient) -
 
   assert statuses[:12] == [401] * 12  # 3 free failures x 4 for IP keys
   assert 429 in statuses[12:]
+
+
+async def test_a_valid_key_is_not_refused_by_failures_of_the_same_address(anonymous: httpx2.AsyncClient, db: AsyncSession) -> None:
+  # one device with an old key must not lock out the valid keys behind the same address
+  user = await make_user(db, 'carol@example.org', BuiltinRole.USER)
+  token = await make_key(db, user)
+
+  async with anonymous:
+    statuses = [(await anonymous.get('/api/v1/permissions', headers=bearer(api_keys.generate().token))).status_code for _ in range(13)]
+    good = await anonymous.get('/api/v1/permissions', headers=bearer(token))
+
+  assert statuses == [401] * 13  # the free allowance of the address, then the delay the last failure starts
+  assert good.status_code == 200
+
+
+async def test_failed_keys_do_not_delay_signing_in_from_the_same_address(client: httpx2.AsyncClient, anonymous: httpx2.AsyncClient, db: AsyncSession) -> None:
+  await make_user(db, 'carol@example.org')
+  async with anonymous:
+    statuses = [(await anonymous.get('/api/v1/permissions', headers=bearer(api_keys.generate().token))).status_code for _ in range(14)]
+  assert 429 in statuses
+
+  assert (await client.post('/api/v1/auth/login', json={'email': 'carol@example.org', 'password': STRONG_PASSWORD})).status_code == 200
 
 
 async def test_key_permissions_narrow_the_owner(client: httpx2.AsyncClient, anonymous: httpx2.AsyncClient, admin_session: str) -> None:

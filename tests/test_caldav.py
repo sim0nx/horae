@@ -2,6 +2,7 @@
 
 import datetime as dt
 
+import httpx2
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -96,6 +97,8 @@ async def test_the_calendar_that_receives_invitations_cannot_be_deleted(alice: D
     (event('a').replace('VERSION:2.0\r\n', 'VERSION:2.0\r\nMETHOD:REQUEST\r\n'), 'valid-calendar-object-resource'),
     (event('a', start='20260302T090000Z', end='20260302T080000Z'), 'valid-calendar-data'),
     (event('a', rrule='FREQ=SECONDLY'), 'max-instances'),
+    (event('a', start='19000101T000000Z', end='19000101T000500Z', rrule='FREQ=MINUTELY;INTERVAL=5'), 'max-instances'),
+    (event('a', start='20000101T000000Z', end='20260101T000000Z', rrule='FREQ=DAILY'), 'max-instances'),
     (event('a', start='18000101T000000Z', end='18000101T010000Z'), 'min-date-time'),
   ],
 )
@@ -103,6 +106,23 @@ async def test_invalid_objects_are_refused_with_the_precondition(alice: Dav, dat
   answer = await alice.put(f'{CALENDAR}a.ics', data)
 
   assert (answer.status, answer.condition) == (403, condition), answer.text
+
+
+async def test_a_sparse_series_from_years_ago_and_a_dense_one_from_last_month_are_stored(alice: Dav) -> None:
+  # the limits are on the work of expanding: what matters is how many instances a series has since its start
+  fmt = '%Y%m%dT%H%M%SZ'
+  now = dt.datetime.now(dt.UTC)
+  old = now - dt.timedelta(days=365 * 6)
+  dense = now - dt.timedelta(days=30)
+  sparse = event('old', start=old.strftime(fmt), end=(old + dt.timedelta(hours=1)).strftime(fmt), rrule='FREQ=WEEKLY;COUNT=5')
+  busy = event(
+    'dense',
+    start=dense.strftime(fmt),
+    end=(dense + dt.timedelta(minutes=5)).strftime(fmt),
+    rrule='FREQ=MINUTELY;INTERVAL=5',
+  )
+  assert (await alice.put(f'{CALENDAR}old.ics', sparse)).status == 201
+  assert (await alice.put(f'{CALENDAR}dense.ics', busy)).status == 201
 
 
 async def test_the_uid_is_unique_and_constant(alice: Dav) -> None:
@@ -267,6 +287,31 @@ async def test_deleting_an_invitation_declines_it(alice: Dav, bob: Dav) -> None:
   assert 'PARTSTAT=DECLINED' in (await alice.get(f'{CALENDAR}m.ics')).text.replace('\r\n ', '')
 
 
+async def test_an_invitation_with_a_known_uid_does_not_replace_the_meeting(alice: Dav, bob: Dav) -> None:
+  assert (await alice.put(f'{CALENDAR}m.ics', meeting('board'))).status == 201
+  invitation = (await members(bob, BOB))[0]  # Bob's copy of it; every attendee knows the UID
+
+  # Bob invites Alice to his own event with the same UID, making himself its organizer
+  takeover = calendar(
+    'BEGIN:VEVENT',
+    'UID:board',
+    'DTSTAMP:20260101T000000Z',
+    'DTSTART:20260302T090000Z',
+    'DTEND:20260302T100000Z',
+    'SUMMARY:Board meeting',
+    'ORGANIZER;CN=Bob:mailto:bob@example.org',
+    'ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:alice@example.org',
+    'END:VEVENT',
+  )
+  assert (await bob.put(invitation, takeover)).status == 204
+
+  # Alice's meeting is still hers; Bob's invitation stays in her inbox
+  alice_copy = (await alice.get(f'{CALENDAR}m.ics')).text.replace('\r\n ', '')
+  assert 'SUMMARY:Meeting' in alice_copy
+  assert 'ORGANIZER;CN=Alice:mailto:alice@example.org' in alice_copy
+  assert len(await members(alice, '/dav/calendars/alice/inbox/')) == 1
+
+
 async def test_external_attendees_are_marked_as_not_delivered(alice: Dav) -> None:
   await alice.put(f'{CALENDAR}m.ics', meeting('m', guest='someone@elsewhere.example'))
 
@@ -377,3 +422,145 @@ async def test_a_known_timezone_without_definition_is_completed(alice: Dav) -> N
 
   refused = await alice.put(f'{CALENDAR}other.ics', local.replace('Europe/Luxembourg', 'My Zone').replace('UID:tz', 'UID:other'))
   assert (refused.status, refused.condition) == (403, 'valid-calendar-data')
+
+
+async def test_queries_without_an_end_find_endless_series(alice: Dav) -> None:
+  """Phones ask for everything from some day on."""
+  await alice.put(f'{CALENDAR}daily.ics', event('daily', rrule='FREQ=DAILY'))
+  await alice.put(f'{CALENDAR}ended.ics', event('ended', rrule='FREQ=DAILY;COUNT=5'))
+  await alice.put(f'{CALENDAR}leap.ics', event('leap', start='20240229T090000Z', end='20240229T100000Z', rrule='FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29'))
+  await alice.put(f'{CALENDAR}once.ics', event('once'))
+
+  answer = await alice.report(CALENDAR, query('<C:comp-filter name="VEVENT"><C:time-range start="20260601T000000Z"/></C:comp-filter>'))
+
+  assert answer.status == 207, answer.text
+  assert {href.rpartition('/')[2] for href in answer.hrefs} == {'daily.ics', 'leap.ics'}
+
+
+async def test_a_dense_series_does_not_break_the_calendar_view(alice: Dav, client: httpx2.AsyncClient) -> None:
+  now = dt.datetime.now(dt.UTC)
+  start, fmt = now - dt.timedelta(days=1), '%Y%m%dT%H%M%SZ'
+  dense = event('dense', start=start.strftime(fmt), end=(start + dt.timedelta(minutes=5)).strftime(fmt), rrule='FREQ=MINUTELY;INTERVAL=5')
+  assert (await alice.put(f'{CALENDAR}dense.ics', dense)).status == 201
+  await alice.put(
+    f'{CALENDAR}other.ics', event('other', start=(now + dt.timedelta(days=30)).strftime(fmt), end=(now + dt.timedelta(days=31)).strftime(fmt), summary='Other')
+  )
+
+  window = {'start': now.isoformat(), 'end': (now + dt.timedelta(days=42)).isoformat()}
+  shown = await client.get('/api/v1/events', params=window, headers={'Authorization': f'Bearer {alice.token}'})
+
+  assert shown.status_code == 200
+  assert 'Other' in {row['summary'] for row in shown.json()}
+
+
+@pytest.mark.parametrize(
+  'rule',
+  [
+    'FREQ=DAILY;INTERVAL=0',  # an endless loop in the library
+    'FREQ=DAILY;INTERVAL=1;INTERVAL=0',
+    'FREQ=DAILY;INTERVAL=-1',
+    'FREQ=DAILY;COUNT=0',
+    'FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30',  # never: searched up to the year 9999
+    'FREQ=DAILY;BYSETPOS=2',
+    'FREQ=HOURLY;INTERVAL=24;BYHOUR=3',
+    'FREQ=HOURLY;BYHOUR=99',
+    'FREQ=YEARLY;BYDAY=99MO',
+    'FREQ=MONTHLY;BYDAY=0MO',
+    'INTERVAL=2',
+    'FREQ=DAILY;X',
+  ],
+)
+@pytest.mark.parametrize('component', ['VEVENT', 'VTODO'])
+async def test_rules_that_cannot_be_calculated_are_refused(rule: str, component: str, alice: Dav) -> None:
+  data = event('r', start='20260302T090000Z', end='20260302T091000Z', rrule=rule).replace('VEVENT', component)
+
+  answer = await alice.put(f'{CALENDAR}r.ics', data.replace('DTEND', 'DUE') if component == 'VTODO' else data)
+
+  assert (answer.status, answer.condition) == (403, 'valid-calendar-data'), answer.text
+
+
+@pytest.mark.parametrize(
+  'rule', ['FREQ=WEEKLY;BYDAY=MO,WE;WKST=SU', 'FREQ=MONTHLY;BYDAY=-1FR', 'FREQ=YEARLY;BYDAY=53MO', 'FREQ=HOURLY;COUNT=5', 'freq=daily;byday=mo']
+)
+async def test_usual_rules_are_stored(rule: str, alice: Dav) -> None:
+  assert (await alice.put(f'{CALENDAR}r.ics', event('r', start='20100104T090000Z', end='20100104T100000Z', rrule=rule))).status == 201
+
+
+@pytest.mark.parametrize('rule', ['FREQ=MINUTELY;INTERVAL=5', 'FREQ=HOURLY'])
+async def test_invitations_cannot_burden_the_calendars_of_others(rule: str, alice: Dav, bob: Dav) -> None:
+  start = dt.datetime.now(dt.UTC).strftime('%Y%m%dT%H%M%SZ')
+  dense = meeting('m').replace('DTSTART:20260302T090000Z', f'DTSTART:{start}').replace('DTEND:20260302T100000Z', f'DURATION:PT5M\r\nRRULE:{rule}')
+  assert 'RRULE' in dense
+
+  assert (await alice.put(f'{CALENDAR}m.ics', dense)).status == 201
+
+  assert await members(bob, BOB) == []
+  assert 'SCHEDULE-STATUS=5.1' in (await alice.get(f'{CALENDAR}m.ics')).text.replace('\r\n ', '')
+
+
+ZONE = (
+  'BEGIN:VTIMEZONE\r\nTZID:Evil\r\nBEGIN:STANDARD\r\nDTSTART:19000101T000000\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nRRULE:{}\r\nEND:STANDARD\r\n'
+  'BEGIN:DAYLIGHT\r\nDTSTART:19000401T000000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nRRULE:FREQ=YEARLY;BYMONTH=4;BYDAY=1SU\r\nEND:DAYLIGHT\r\nEND:VTIMEZONE\r\n'
+)
+
+
+@pytest.mark.parametrize('rule', ['FREQ=MINUTELY', 'FREQ=SECONDLY', 'FREQ=YEARLY;INTERVAL=0', 'FREQ=DAILY;INTERVAL=0'])
+async def test_a_timezone_cannot_hang_the_server(rule: str, alice: Dav) -> None:
+  """The library follows the rules of a timezone from its start on every conversion, with INTERVAL=0 for ever."""
+  zone = ZONE.format(rule)
+  local = event('z').replace('DTSTART:20260302T090000Z', 'DTSTART;TZID=Evil:20260302T090000').replace('DTEND:20260302T100000Z', 'DURATION:PT1H')
+  stored = await alice.put(f'{CALENDAR}z.ics', local.replace('BEGIN:VEVENT', f'{zone}BEGIN:VEVENT'))
+  assert (stored.status, stored.condition) == (403, 'valid-calendar-data')
+
+  calendar_zone = f'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\n{zone}END:VCALENDAR'
+  changed = await alice.proppatch(CALENDAR, set_=f'<C:calendar-timezone>{calendar_zone}</C:calendar-timezone>')
+  assert 'HTTP/1.1 403' in changed.text
+  asked = await alice.report(
+    CALENDAR,
+    query(window('20260302T000000Z', '20260303T000000Z')).replace('</C:calendar-query>', f'<C:timezone>{calendar_zone}</C:timezone></C:calendar-query>'),
+  )
+  assert (asked.status, asked.condition) == (403, 'valid-calendar-data')
+
+
+async def test_the_usual_timezone_definitions_are_stored(alice: Dav) -> None:
+  zone = ZONE.format('FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU').replace('19000101T000000', '16010101T000000')  # as Outlook writes it
+  local = event('z').replace('DTSTART:20260302T090000Z', 'DTSTART;TZID=Evil:20260302T090000').replace('DTEND:20260302T100000Z', 'DURATION:PT1H')
+
+  assert (await alice.put(f'{CALENDAR}z.ics', local.replace('BEGIN:VEVENT', f'{zone}BEGIN:VEVENT'))).status == 201
+
+
+async def test_free_busy_times_for_ever_are_refused_quickly(alice: Dav) -> None:
+  await alice.put(f'{CALENDAR}a.ics', event('a', rrule='FREQ=DAILY'))
+
+  answer = await alice.report(CALENDAR, '<C:free-busy-query><C:time-range start="20260101T000000Z" end="99991231T000000Z"/></C:free-busy-query>')
+
+  assert (answer.status, answer.condition) == (403, 'max-instances')
+
+
+async def test_a_filter_has_a_limited_size(alice: Dav) -> None:
+  condition = '<C:comp-filter name="VEVENT"><C:prop-filter name="SUMMARY"><C:text-match negate-condition="yes">x</C:text-match></C:prop-filter></C:comp-filter>'
+  body = (
+    f'<C:calendar-query><D:prop><D:getetag/></D:prop><C:filter><C:comp-filter name="VCALENDAR">{condition * 400}</C:comp-filter></C:filter></C:calendar-query>'
+  )
+
+  answer = await alice.report(CALENDAR, body)
+
+  assert (answer.status, answer.condition) == (403, 'valid-filter')
+
+
+async def test_free_busy_can_be_withdrawn(alice: Dav, bob: Dav) -> None:
+  await bob.put(f'{BOB}a.ics', event('a'))
+  request = (
+    'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\nMETHOD:REQUEST\r\nBEGIN:VFREEBUSY\r\nUID:f\r\nDTSTAMP:20260101T000000Z\r\nDTSTART:20260302T000000Z\r\n'
+    'DTEND:20260303T000000Z\r\nORGANIZER:mailto:alice@example.org\r\nATTENDEE:mailto:bob@example.org\r\nEND:VFREEBUSY\r\nEND:VCALENDAR\r\n'
+  )
+
+  async def ask() -> str:
+    return (await alice.request('POST', '/dav/calendars/alice/outbox/', request.encode(), Content_Type='text/calendar')).text
+
+  assert 'FREEBUSY:20260302T090000Z' in await ask()
+
+  assert (await bob.request('ACL', '/dav/principals/bob/', '<D:acl/>')).status == 200
+  answer = await ask()
+  assert '3.8;No authority' in answer
+  assert 'FREEBUSY:' not in answer

@@ -29,6 +29,7 @@ from backend.settings import DavSettings
 DELIVERED = '1.2'
 NO_AUTHORITY = '3.8'
 NO_SUPPORT = '5.3'
+NOT_DELIVERED = '5.1'
 BOOKING_HORIZON = dt.timedelta(days=366)
 
 
@@ -56,6 +57,12 @@ def new_tag() -> str:
 
 def _address(principal: DavPrincipal) -> str | None:
   return f'mailto:{principal.email}' if principal.email is not None else None
+
+
+def _organizer_of(principal: DavPrincipal) -> str:
+  # the normalised address a scheduling message of this principal carries as its organizer, '' without an e-mail
+  address = _address(principal)
+  return itip.normalize_address(address) if address is not None else ''
 
 
 async def _objects_of(session: AsyncSession, owner: DavPrincipal, uid: str) -> list[tuple[Item, Collection]]:
@@ -260,6 +267,8 @@ async def _deliver_request(session: AsyncSession, sender: DavPrincipal, recipien
   inbox, status = await _inbox(session, sender, principal, Privilege.DELIVER_INVITE)
   if inbox is None:
     return status, None
+  if ical.is_costly(view):
+    return NOT_DELIVERED, None
   event = ical.master_of(view)
   uid, summary = event.value('UID'), event.value('SUMMARY')
   answer = await _automatic_answer(session, principal, view, uid)
@@ -268,15 +277,17 @@ async def _deliver_request(session: AsyncSession, sender: DavPrincipal, recipien
       if (prop := itip.attendee(item, recipient)) is not None:
         prop.params['PARTSTAT'] = [answer]
   await items.store_message(session, inbox, contentlines.serialize(itip.message(view, 'REQUEST', utcnow())), uid, summary)
-  await _apply(session, principal, uid, view, settings)
+  await _apply(session, sender, principal, uid, view, settings=settings)
   return status, answer
 
 
-async def _apply(session: AsyncSession, principal: DavPrincipal, uid: str, view: Component, settings: DavSettings) -> None:
+async def _apply(session: AsyncSession, sender: DavPrincipal, principal: DavPrincipal, uid: str, view: Component, *, settings: DavSettings) -> None:
   copies = [(item, calendar) for item, calendar in await _objects_of(session, principal, uid) if item.schedule_tag is not None]
   existing, calendar = copies[0] if copies else (None, await collections.default_calendar(session, principal))
   if calendar is None or (existing is None and event_type(view) not in calendar.components):
     return
+  if existing is not None and itip.organizers(ical.parse_tree(existing.data)) != {_organizer_of(sender)}:
+    return  # somebody else's meeting with this UID: the invitation stays in the inbox, as a cancellation checks
   seq = await items.lock_collection(session, calendar)
   if existing is None and await session.scalar(sa.select(Item.id).where(Item.collection_id == calendar.id, Item.uid == uid)) is not None:
     return  # an unrelated object with this UID: never overwrite it, the message stays in the inbox
@@ -307,10 +318,13 @@ async def _automatic_answer(session: AsyncSession, principal: DavPrincipal, view
   now = utcnow()
   calendar = await collections.default_calendar(session, principal)
   timezone = times.timezone_of(calendar.timezone if calendar is not None else None)
-  wanted = ical.instances(view, now, now + BOOKING_HORIZON, timezone=timezone)
-  if not wanted:
-    return 'ACCEPTED'
-  busy = await freebusy.busy_of(session, principal, wanted[0].start, max(item.end for item in wanted), exclude_uid=uid)
+  try:
+    wanted = ical.instances(view, now, now + BOOKING_HORIZON, timezone=timezone)
+    if not wanted:
+      return 'ACCEPTED'
+    busy = await freebusy.busy_of(session, principal, wanted[0].start, max(item.end for item in wanted), exclude_uid=uid)
+  except ical.TooManyInstancesError:
+    return 'DECLINED'  # nobody can tell whether it is free
   conflict = any(item.start < period.end and item.end > period.start for item in wanted for period in busy)
   return 'DECLINED' if conflict else 'ACCEPTED'
 
@@ -326,10 +340,10 @@ async def _deliver_cancel(session: AsyncSession, sender: DavPrincipal, recipient
   event = ical.master_of(view)
   uid = event.value('UID')
   await items.store_message(session, inbox, contentlines.serialize(itip.message(view, 'CANCEL', utcnow())), uid, event.value('SUMMARY'))
-  sender_address = _address(sender)
+  organizer = _organizer_of(sender)
   for item, calendar in await _objects_of(session, principal, uid):
     tree = ical.parse_tree(item.data)
-    if item.schedule_tag is None or itip.organizers(tree) != {sender_address}:
+    if item.schedule_tag is None or itip.organizers(tree) != {organizer}:
       continue
     seq = await items.lock_collection(session, calendar)
     itip.cancel(tree)

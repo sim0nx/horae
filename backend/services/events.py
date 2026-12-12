@@ -345,10 +345,8 @@ async def occurrences(
       if reduced:
         tree = retrieval.hide_details(tree)
       role = itip.role_of(tree, address)
-      try:
-        found = ical.instances(tree, start, end, timezone=timezone, limit=limit)
-      except ical.TooManyInstancesError as exc:
-        raise DavError(422, str(exc)) from exc
+      # one very dense series (perhaps from an invitation) must not make the whole view fail
+      found = ical.instances(tree, start, end, timezone=timezone, limit=limit, cut=True)
       for instance in found:
         answer = _answer_of(itip.attendee(instance.source, address)) if role == itip.Role.ATTENDEE else None
         result.append(Occurrence(item, collection, instance, key_of(tree, instance.recurrence_id), reduced, answer, role))

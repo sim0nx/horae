@@ -31,6 +31,9 @@ CALENDAR_HOLDERS = frozenset({CollectionKind.CALENDAR, CollectionKind.INBOX})
 # --- reading the request ------------------------------------------------------------------------------------------------
 
 
+MAX_FILTER_ELEMENTS = 500
+
+
 def _time_range(node: Element | None) -> TimeRange | None:
   if node is None:
     return None
@@ -94,6 +97,12 @@ def _comp_filter(node: Element) -> CompFilter:
   )
 
 
+def _check_size(node: Element | None, error: Callable[[str, str], DavError]) -> None:
+  # every condition is tested against every object
+  if node is not None and sum(1 for _ in node.iter()) > MAX_FILTER_ELEMENTS:
+    raise error('valid-filter', 'the filter has too many conditions')
+
+
 def calendar_filter(root: Element) -> CompFilter:
   """Read a `CALDAV:filter`.
 
@@ -107,6 +116,7 @@ def calendar_filter(root: Element) -> CompFilter:
     DavError: 403 `valid-filter`.
   """
   node = xml.child(root, cal('filter'))
+  _check_size(node, calendar_condition)
   comps = xml.children(node, cal('comp-filter')) if node is not None else []
   if len(comps) != 1 or (comps[0].get('name') or '').upper() != 'VCALENDAR':
     raise calendar_condition('valid-filter', 'the filter needs one comp-filter for VCALENDAR')
@@ -365,6 +375,7 @@ async def addressbook_query(ctx: Context, resource: Resource, root: Element) -> 
   node = xml.child(root, card('filter'))
   if node is None:
     raise card_condition('valid-filter', 'the report needs a filter')
+  _check_size(node, card_condition)
   wanted = [_prop_filter(item, card, card_condition) for item in xml.children(node, card('prop-filter'))]
   any_of = (node.get('test') or 'anyof') == 'anyof'
   limit = ctx.settings.dav.max_results

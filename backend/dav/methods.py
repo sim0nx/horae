@@ -388,7 +388,7 @@ async def proppatch(ctx: Context) -> fastapi.Response:
   stats = await properties.write(ctx, resource, changes)
   if stats.failed:
     await ctx.session.rollback()
-  elif resource.kind == ResourceKind.COLLECTION and resource.collection is not None:
+  elif resource.kind == ResourceKind.COLLECTION and resource.collection is not None and resource.binding is None:
     resource.collection.updated_at = utcnow()
   if ctx.prefers('return', 'minimal') and not stats.failed:
     return fastapi.Response(status_code=200, headers={'Preference-Applied': 'return=minimal'})  # RFC 8144 §2.1

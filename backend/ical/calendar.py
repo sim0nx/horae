@@ -1,9 +1,14 @@
 """Validation of calendar objects (RFC 5545, RFC 4791 §4.1) and recurrence expansion."""
 
+import calendar as calendar_module
+import contextvars
 import dataclasses
 import datetime as dt
+import logging
+import math
 import re
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import icalendar
@@ -12,16 +17,62 @@ import recurring_ical_events
 from backend.ical import contentlines, times
 from backend.ical.contentlines import Component
 
+logger = logging.getLogger(__name__)
+
 MAIN_COMPONENTS = ('VEVENT', 'VTODO', 'VJOURNAL')
 ALL_COMPONENTS = (*MAIN_COMPONENTS, 'VFREEBUSY', 'VAVAILABILITY')
 DAY = dt.timedelta(days=1)
 MAX_UID_LENGTH = 1000
 MAX_PER_DAY = 288  # every five minutes
+# expanding a rule walks through its instances from its start, so a dense series from long ago is expensive on every query
+MAX_ZONE_CHANGES = 1000
+# seconds one request may spend on calculating instances; the calculation blocks the worker for everybody else
+MAX_CALCULATION = 5.0
+_spent: contextvars.ContextVar[float] = contextvars.ContextVar('calculation', default=0.0)
+MAX_PAST_INSTANCES = 100_000
+_WEEKDAYS = ('MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU')
+_FREQUENCIES = ('YEARLY', 'MONTHLY', 'WEEKLY', 'DAILY', 'HOURLY', 'MINUTELY', 'SECONDLY')
+# may be negative, smallest and largest absolute value
+_RULE_RANGES = {
+  'BYSECOND': (False, 0, 60),
+  'BYMINUTE': (False, 0, 59),
+  'BYHOUR': (False, 0, 23),
+  'BYDAY': (True, 1, 53),
+  'BYMONTHDAY': (True, 1, 31),
+  'BYYEARDAY': (True, 1, 366),
+  'BYWEEKNO': (True, 1, 53),
+  'BYMONTH': (False, 1, 12),
+  'BYSETPOS': (True, 1, 366),
+}
+_DAY_FILTERS = ('BYMONTH', 'BYWEEKNO', 'BYYEARDAY', 'BYMONTHDAY', 'BYDAY', 'BYSETPOS')
+# a rule without an instance in this time has none at all (29 February falls on every weekday within 40 years)
+SEARCH_HORIZON = dt.timedelta(days=366 * 50)
+# instances of one series that overlap each other, e.g. every day for more than four years
+MAX_OVERLAPPING = 1500
+# what somebody may put into the calendars of others by an invitation (a daily meeting for 27 years, 16 instances a day)
+MAX_INVITED_PAST = 10_000
+MAX_INVITED_PER_DAY = 16
+MAX_INVITED_RDATES = 500
 MIN_DATE = dt.datetime(1900, 1, 1, tzinfo=dt.UTC)
 MAX_DATE = dt.datetime(2200, 1, 1, tzinfo=dt.UTC)
 _BEGIN = re.compile(r'^BEGIN:', re.IGNORECASE | re.MULTILINE)
 # RFC 5545 §3.6.x: at most once per component
-SINGLE_PROPS = ('UID', 'DTSTAMP', 'DTSTART', 'DTEND', 'DUE', 'DURATION', 'SUMMARY', 'ORGANIZER', 'RECURRENCE-ID', 'SEQUENCE', 'STATUS', 'TRANSP', 'CLASS')
+SINGLE_PROPS = (
+  'UID',
+  'DTSTAMP',
+  'DTSTART',
+  'DTEND',
+  'DUE',
+  'DURATION',
+  'SUMMARY',
+  'ORGANIZER',
+  'RECURRENCE-ID',
+  'SEQUENCE',
+  'STATUS',
+  'TRANSP',
+  'CLASS',
+  'RRULE',
+)
 
 
 class InvalidCalendarError(ValueError):
@@ -141,6 +192,8 @@ def _check_component(component: Component) -> None:
   end = {'VEVENT': 'DTEND', 'VTODO': 'DUE'}.get(name)
   if end is not None and component.get(end) is not None and component.get('DURATION') is not None:
     raise InvalidCalendarError(f'{name} has both {end} and DURATION')
+  if (rule := component.get('RRULE')) is not None:
+    _check_rule(rule.value)
   if component.get('RRULE') is not None and component.get('DTSTART') is None:
     raise InvalidCalendarError(f'{name} has an RRULE but no DTSTART')
 
@@ -192,6 +245,30 @@ def with_timezones(data: str) -> str:
   return f'{data[:position]}{added}{data[position:]}'
 
 
+def check_zones(tree: Component) -> None:
+  """Refuse timezone definitions that cannot be calculated; the library evaluates their rules on every conversion.
+
+  Args:
+    tree: A VCALENDAR.
+
+  Raises:
+    InvalidCalendarError: If a rule is not one that a timezone needs (yearly or monthly, one change at a time).
+  """
+  for zone in tree.children:
+    if zone.name != 'VTIMEZONE':
+      continue
+    if len(zone.children) > MAX_ZONE_CHANGES or sum(len(prop.value) for child in zone.children for prop in child.all('RDATE')) > MAX_ZONE_CHANGES * 20:
+      raise InvalidCalendarError('the timezone has too many changes')
+    for child in zone.children:
+      rules = child.all('RRULE')
+      if len(rules) > 1:
+        raise InvalidCalendarError('a timezone change has more than one RRULE')
+      for prop in rules:
+        _check_rule(prop.value)
+        if re.search(r'FREQ=(?!YEARLY|MONTHLY)|BY(HOUR|MINUTE|SECOND|SETPOS)=', prop.value, re.IGNORECASE):
+          raise InvalidCalendarError('the rule of a timezone is not yearly or monthly')
+
+
 def to_icalendar(tree: Component) -> icalendar.Calendar:
   """The object for the icalendar library (date arithmetic, recurrence).
 
@@ -204,6 +281,7 @@ def to_icalendar(tree: Component) -> icalendar.Calendar:
   Raises:
     InvalidCalendarError: If a value cannot be read.
   """
+  check_zones(tree)
   try:
     calendar = icalendar.Calendar.from_ical(contentlines.serialize(tree))
   except (ValueError, KeyError, IndexError, TypeError) as exc:
@@ -262,7 +340,6 @@ def _index_range(calendar: icalendar.Calendar, component: str) -> tuple[dt.datet
     starts.append(start - margin)
     ends.append(end + margin)
     for rule in _as_list(item.get('RRULE')):
-      _check_density(rule)
       until = _as_list(rule.get('UNTIL'))
       if until and 'COUNT' not in rule:
         ends.append(times.to_utc(until[0], dt.UTC) + (end - start) + times.MAX_OFFSET)
@@ -275,8 +352,30 @@ def _index_range(calendar: icalendar.Calendar, component: str) -> tuple[dt.datet
   return min(starts), max(ends)
 
 
-def _check_density(rule: Any) -> None:  # an icalendar vRecur (a dict of lists)
-  # expanding a rule walks through its instances from the start, so very dense rules would keep the server busy
+def _check_rule(text: str) -> None:
+  # RFC 5545 §3.3.10. The libraries accept more than that and then fail or, with INTERVAL=0, never come back
+  parts: dict[str, str] = {}
+  for part in text.strip().strip(';').split(';'):
+    name, equals, value = part.partition('=')
+    name = name.strip().upper()
+    if not equals or not value.strip() or name in parts:
+      raise InvalidCalendarError(f'invalid RRULE: {part[:40]}')
+    parts[name] = value.strip()
+  if parts.get('FREQ', '').upper() not in _FREQUENCIES:
+    raise InvalidCalendarError('invalid RRULE: FREQ')
+  for name in ('INTERVAL', 'COUNT'):
+    if name in parts and not re.fullmatch(r'0*[1-9][0-9]{0,8}', parts[name]):
+      raise InvalidCalendarError(f'invalid RRULE: {name} must be a positive number')
+  for name, (signed, low, high) in _RULE_RANGES.items():
+    for value in parts.get(name, '').split(',') if name in parts else ():
+      found = re.fullmatch(r'([+-]?)([0-9]{1,3})(?:MO|TU|WE|TH|FR|SA|SU)' if name == 'BYDAY' else r'([+-]?)([0-9]{1,3})', value.strip().upper())
+      if name == 'BYDAY' and value.strip().upper() in _WEEKDAYS:
+        continue
+      if found is None or (found.group(1) and not signed) or not low <= int(found.group(2)) <= high:
+        raise InvalidCalendarError(f'invalid RRULE: {name}={value[:20]}')
+
+
+def _per_day(rule: Any) -> float:  # an icalendar vRecur (a dict of lists)
   def size(name: str, default: int) -> int:
     return len(_as_list(rule.get(name))) or default
 
@@ -287,12 +386,111 @@ def _check_density(rule: Any) -> None:  # an icalendar vRecur (a dict of lists)
     per_day = size('BYHOUR', 1) * size('BYMINUTE', 1) * size('BYSECOND', 1)
   elif frequency == 'HOURLY':
     per_day *= size('BYMINUTE', 1) * size('BYSECOND', 1)
-  if per_day > MAX_PER_DAY:
+  return per_day
+
+
+def _check_density(rule: Any) -> None:
+  # expanding a rule walks through its instances from the start, so very dense rules would keep the server busy
+  if _per_day(rule) > MAX_PER_DAY:
     raise InvalidCalendarError('the recurrence rule is too dense', 'max-instances')
 
 
+def _past_instances(rule: Any, start: dt.datetime, now: dt.datetime) -> float:
+  # the walk from the start of a series to a window costs as much as the instances in between
+  until = _as_list(rule.get('UNTIL'))
+  last = min(now, times.to_utc(until[0], dt.UTC)) if until else now
+  past = _per_day(rule) * max((last - start).days, 0)
+  if 'COUNT' in rule and not any(name in rule for name in _DAY_FILTERS):  # a filter may skip most steps, which then do not count
+    past = min(past, int(_as_list(rule.get('COUNT'))[0]))
+  return past
+
+
+def _check_history(rule: Any, start: dt.datetime, now: dt.datetime) -> None:
+  if _past_instances(rule, start, now) > MAX_PAST_INSTANCES:
+    raise InvalidCalendarError('the series starts too far in the past', 'max-instances')
+
+
+def _check_satisfiable(rule: Any, start: dt.datetime) -> None:
+  # e.g. 30 February every day: the library would look for an instance up to the year 9999 on every query. The slower
+  # frequencies take too few steps to matter
+  frequency = str(_as_list(rule.get('FREQ'))[0]).upper()
+  if frequency not in {'DAILY', 'HOURLY', 'MINUTELY', 'SECONDLY'}:
+    return
+  finer = {'DAILY': ('BYHOUR', 'BYMINUTE', 'BYSECOND'), 'HOURLY': ('BYMINUTE', 'BYSECOND'), 'MINUTELY': ('BYSECOND',)}.get(frequency, ())
+  size = math.prod(len(_as_list(rule.get(name))) or 1 for name in finer)
+  if (positions := [abs(int(value)) for value in _as_list(rule.get('BYSETPOS'))]) and min(positions) > size:
+    raise InvalidCalendarError('the recurrence rule never matches')
+
+  def numbers(name: str) -> set[int]:
+    return {int(value) for value in _as_list(rule.get(name))}
+
+  months, month_days, year_days, weeks = numbers('BYMONTH'), numbers('BYMONTHDAY'), numbers('BYYEARDAY'), numbers('BYWEEKNO')
+  weekdays = {str(value).upper()[-2:] for value in _as_list(rule.get('BYDAY'))}
+
+  def fits(day: dt.date) -> bool:
+    length = calendar_module.monthrange(day.year, day.month)[1]
+    year_day, year_length = day.timetuple().tm_yday, 366 if calendar_module.isleap(day.year) else 365
+    return (
+      (not months or day.month in months)
+      and (not month_days or not month_days.isdisjoint({day.day, day.day - length - 1}))
+      and (not year_days or not year_days.isdisjoint({year_day, year_day - year_length - 1}))
+      and (not weekdays or _WEEKDAYS[day.weekday()] in weekdays)
+      and (not weeks or any(number < 0 or abs(day.isocalendar().week - number) <= 1 for number in weeks))  # WKST may shift it by one
+    )
+
+  first = start.date()
+  if not any(fits(first + DAY * offset) for offset in range(SEARCH_HORIZON.days)):
+    raise InvalidCalendarError('the recurrence rule never matches')
+
+
+def _check_moments(calendar: icalendar.Calendar, component: str) -> None:
+  for item in calendar.walk(component):
+    for name in ('DTSTART', 'DTEND', 'DUE', 'RECURRENCE-ID'):
+      if item.get(name) is not None and _moment(item, name) is None:
+        raise InvalidCalendarError(f'{name} is not a date or a time')
+
+
+def _check_recurrence(calendar: icalendar.Calendar, component: str) -> None:
+  now = dt.datetime.now(dt.UTC)
+  for item in calendar.walk(component):
+    limits = span(item)
+    if limits is None:
+      continue
+    start = times.to_utc(limits[0], dt.UTC)
+    for rule in _as_list(item.get('RRULE')):
+      if start < MIN_DATE:
+        raise InvalidCalendarError('the start is too early', 'min-date-time')
+      _check_density(rule)
+      _check_history(rule, start, now)
+      _check_satisfiable(rule, start)
+      if _per_day(rule) * (times.to_utc(limits[1], dt.UTC) - start).days > MAX_OVERLAPPING:
+        raise InvalidCalendarError('too many instances take place at the same time', 'max-instances')
+
+
+def is_costly(tree: Component) -> bool:
+  """Whether an invitation would burden the calendar of whoever receives it: they did not choose it, but pay on every query.
+
+  Args:
+    tree: A valid VCALENDAR.
+
+  Returns:
+    True if it has many more instances than a meeting.
+  """
+  now = dt.datetime.now(dt.UTC)
+  for item in to_icalendar(tree).walk():
+    limits = span(item) if item.name in MAIN_COMPONENTS else None
+    if limits is None:
+      continue
+    start = times.to_utc(limits[0], dt.UTC)
+    length = max((times.to_utc(limits[1], dt.UTC) - start).days, 1)
+    for rule in _as_list(item.get('RRULE')):
+      if _per_day(rule) * length > MAX_INVITED_PER_DAY * 7 or _per_day(rule) > MAX_INVITED_PER_DAY or _past_instances(rule, start, now) > MAX_INVITED_PAST:
+        return True
+  return sum(len(prop.value.split(',')) for item in main_components(tree) for prop in item.all('RDATE')) > MAX_INVITED_RDATES
+
+
 def _bounded(tree: Component, end: dt.datetime) -> Component:
-  # an UNTIL shortly after the window keeps endless (or never matching) rules from being followed to the year 9999
+  # an UNTIL shortly after the window keeps endless rules from being followed to the year 9999 (`_check_satisfiable` refuses those without a match)
   recurrence_days = [prop.value[:8] for component in main_components(tree) if (prop := component.get('RECURRENCE-ID')) is not None]
   last_day = max([_shift(end, DAY * 2).strftime('%Y%m%d'), *recurrence_days])
   result = tree.copy()
@@ -334,8 +532,34 @@ def validate(text: str, *, max_attendees: int | None = None) -> CalendarObject:
     if max_attendees is not None and len(item.all('ATTENDEE')) > max_attendees:
       raise InvalidCalendarError(f'more than {max_attendees} attendees', 'max-attendees-per-instance')
   _check_timezones(tree)
-  first_start, last_end = _index_range(to_icalendar(tree), component)
+  parsed = to_icalendar(tree)
+  try:
+    _check_moments(parsed, component)
+    first_start, last_end = _index_range(parsed, component)
+    _check_recurrence(parsed, component)
+  except InvalidCalendarError:
+    raise
+  except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError) as exc:  # values the libraries read but cannot use
+    raise InvalidCalendarError(f'invalid value: {exc}') from exc
+  _check_expandable(tree)
   return CalendarObject(uid, component, master_of(tree).value('SUMMARY')[:500], first_start, last_end, tree)
+
+
+def _check_expandable(tree: Component) -> None:
+  # what the libraries cannot calculate must not get into a calendar: it would fail on every later query
+  if not is_recurring(tree):
+    return
+  limits = span(to_icalendar(Component(tree.name, tree.props, [*(child for child in tree.children if child.name == 'VTIMEZONE'), master_of(tree)])).walk()[-1])
+  if limits is None:
+    return
+  start = times.to_utc(limits[0], dt.UTC)
+  token = _spent.set(0.0)  # an import of many objects must not run out of time
+  try:
+    _expand(tree, _shift(start, -DAY), _shift(start, DAY), timezone=dt.UTC, limit=10, cut=True)
+  except Exception as exc:  # the libraries raise all kinds of errors
+    raise InvalidCalendarError(f'the recurrence cannot be calculated: {exc}') from exc
+  finally:
+    _spent.reset(token)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -392,7 +616,7 @@ class TooManyInstancesError(ValueError):
   """The window holds more instances than the server computes."""
 
 
-def instances(tree: Component, start: dt.datetime, end: dt.datetime, *, timezone: dt.tzinfo = dt.UTC, limit: int = 3000) -> list[Instance]:
+def instances(tree: Component, start: dt.datetime, end: dt.datetime, *, timezone: dt.tzinfo = dt.UTC, limit: int = 3000, cut: bool = False) -> list[Instance]:
   """Every instance of an object with a start that overlaps a window.
 
   Args:
@@ -401,44 +625,141 @@ def instances(tree: Component, start: dt.datetime, end: dt.datetime, *, timezone
     end: End of the window (UTC, exclusive).
     timezone: Timezone of dates and floating times.
     limit: Most instances to compute.
+    cut: Return the first ones if there are more, instead of failing.
 
   Returns:
     The instances, ordered by start.
 
   Raises:
-    TooManyInstancesError: If there are more than `limit`.
+    TooManyInstancesError: If there are more than `limit`, unless `cut`.
+  """
+  try:
+    return _expand(tree, start, end, timezone=timezone, limit=limit, cut=cut)
+  except TooManyInstancesError:
+    raise
+  except Exception:
+    # stored before a check existed: leave it out, so that one broken object does not make the whole calendar unusable
+    logger.exception('cannot calculate the instances of a stored object')
+    return []
+
+
+def _expand(tree: Component, start: dt.datetime, end: dt.datetime, *, timezone: dt.tzinfo, limit: int, cut: bool) -> list[Instance]:
+  found: list[Instance] = []
+  for item in _walk(tree, start, end, timezone=timezone):
+    if len(found) >= limit:
+      if cut:
+        break
+      raise TooManyInstancesError(f'more than {limit} instances')
+    found.append(item)
+  return sorted(found, key=lambda item: (item.start, item.end))
+
+
+def _steps(start: dt.datetime, end: dt.datetime, first: dt.datetime) -> Iterator[tuple[dt.datetime, dt.datetime]]:
+  # growing parts of a window: the library calculates a part completely, however many instances that are. A series has at
+  # most RDATEs and overrides before its first instance, so that is one part
+  position = start
+  if start < first < end:
+    yield start, first
+    position = first
+  step = DAY
+  while position < end:
+    following = min(_shift(position, step), end)
+    yield position, following
+    position, step = following, step * 2
+
+
+def _walk(tree: Component, start: dt.datetime, end: dt.datetime, *, timezone: dt.tzinfo) -> Iterator[Instance]:
+  """The instances that overlap a window, calculated bit by bit while they are consumed.
+
+  Args:
+    tree: A VCALENDAR.
+    start: Start of the window (UTC, inclusive).
+    end: End of the window (UTC, exclusive).
+    timezone: Timezone of dates and floating times.
+
+  Yields:
+    Each instance once.
+
+  Raises:
+    TooManyInstancesError: If the request has used up its time for calculations.
   """
   components = main_components(tree)
-  calendar = to_icalendar(_bounded(tree, end))
   if not components:
-    return []
+    return
+  calendar = to_icalendar(_bounded(tree, end))
   name = components[0].name
-  found: list[Instance] = []
-
   if not is_recurring(tree):
     for source, item in zip(components, calendar.walk(name), strict=True):
       limits = span(item)
       if limits is not None:
-        found.append(Instance(times.to_utc(limits[0], timezone), times.to_utc(limits[1], timezone), *limits, None, source))
-  else:
-    overrides = {
-      times.to_utc(recurrence_id, timezone): source
-      for source, item in zip(components, calendar.walk(name), strict=True)
-      if (recurrence_id := _moment(item, 'RECURRENCE-ID')) is not None
-    }
-    master = master_of(tree)
-    query = recurring_ical_events.of(calendar, components=[name])
+        instance = Instance(times.to_utc(limits[0], timezone), times.to_utc(limits[1], timezone), *limits, None, source)
+        if overlaps(instance.start, instance.end, start, end):
+          yield instance
+    return
+
+  overrides = {
+    times.to_utc(recurrence_id, timezone): source
+    for source, item in zip(components, calendar.walk(name), strict=True)
+    if (recurrence_id := _moment(item, 'RECURRENCE-ID')) is not None
+  }
+  master = master_of(tree)
+  starts = [times.to_utc(limits[0], timezone) for item in calendar.walk(name) if (limits := span(item)) is not None]
+  query = recurring_ical_events.of(calendar, components=[name])
+  seen: set[tuple[dt.datetime, dt.datetime]] = set()
+  for begin, until in _steps(start, end, min(starts, default=start)):
+    if _spent.get() > MAX_CALCULATION:
+      raise TooManyInstancesError('the request needs too much time to calculate recurring events')
+    clock = time.perf_counter()
     # the library compares floating times and dates loosely, so ask for a little more and test exactly below
-    for item in query.between(_shift(start, -times.MAX_OFFSET), _shift(end, times.MAX_OFFSET)):
-      limits = span(item)
-      recurrence_id = _moment(item, 'RECURRENCE-ID')
+    part = query.between(_shift(begin, -times.MAX_OFFSET), _shift(until, times.MAX_OFFSET))
+    _spent.set(_spent.get() + time.perf_counter() - clock)
+    for item in part:
+      limits, recurrence_id = span(item), _moment(item, 'RECURRENCE-ID')
       if limits is None or recurrence_id is None:
         continue
       source = overrides.get(times.to_utc(recurrence_id, timezone), master)
-      found.append(Instance(times.to_utc(limits[0], timezone), times.to_utc(limits[1], timezone), *limits, recurrence_id, source))
-      if len(found) > limit:
-        raise TooManyInstancesError(f'more than {limit} instances')
-  return sorted((item for item in found if overlaps(item.start, item.end, start, end)), key=lambda item: (item.start, item.end))
+      instance = Instance(times.to_utc(limits[0], timezone), times.to_utc(limits[1], timezone), *limits, recurrence_id, source)
+      key = (times.to_utc(recurrence_id, timezone), instance.start)
+      if key not in seen and overlaps(instance.start, instance.end, start, end):
+        seen.add(key)
+        yield instance
+
+
+def any_instance(
+  tree: Component, source: Component, start: dt.datetime, end: dt.datetime, wanted: Callable[[Instance], bool], *, timezone: dt.tzinfo = dt.UTC
+) -> bool:
+  """Whether a component has a wanted instance in a window, however long the window is.
+
+  Clients ask for everything from today on, which is endless for most series. So the window is searched in growing steps,
+  only until something is found.
+
+  Args:
+    tree: The object.
+    source: One of its main components: the series or an override.
+    start: Start of the window (UTC, inclusive).
+    end: End of the window (UTC, exclusive).
+    wanted: The condition.
+    timezone: Timezone of dates and floating times.
+
+  Returns:
+    True if there is one.
+  """
+  if source.get('RECURRENCE-ID') is not None or not is_recurring(tree):
+    single = source.copy()
+    single.remove('RECURRENCE-ID', 'RRULE', 'RDATE', 'EXDATE')
+    alone = Component(tree.name, tree.props, [*(child for child in tree.children if child.name == 'VTIMEZONE'), single])
+    return any(wanted(item) for item in instances(alone, start, end, timezone=timezone))
+  limits = span(to_icalendar(Component(tree.name, tree.props, [*(child for child in tree.children if child.name == 'VTIMEZONE'), source])).walk(source.name)[0])
+  if limits is None:
+    return False
+  end = min(end, _shift(max(start, times.to_utc(limits[0], timezone)), SEARCH_HORIZON))
+  try:
+    return any(item.source is source and wanted(item) for item in _walk(tree, start, end, timezone=timezone))
+  except TooManyInstancesError:
+    raise
+  except Exception:
+    logger.exception('cannot calculate the instances of a stored object')  # see `instances`
+    return False
 
 
 def _shift(value: dt.datetime, delta: dt.timedelta) -> dt.datetime:

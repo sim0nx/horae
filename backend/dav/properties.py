@@ -753,6 +753,9 @@ async def _change_dead(ctx: Context, resource: Resource, name: str, value: Eleme
   scope = _dead_scope(resource)
   if scope is None:
     raise DavError(403, 'this resource does not store properties')
+  if resource.binding is not None and resource.item is None:
+    # the right to change the own home is enough to get here; these properties belong to the collection of the owner
+    await ctx.require(resource, Privilege.WRITE_PROPERTIES)
   row = await ctx.session.scalar(sa.select(DeadProperty).where(scope, DeadProperty.name == name))
   if value is None:
     if row is not None:

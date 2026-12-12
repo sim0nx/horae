@@ -11,8 +11,8 @@ from backend.db.base import utcnow
 from backend.ical import calendar as ical
 from backend.ical import contentlines, freebusy, itip, times
 from backend.ical.contentlines import Component, ContentLineError
+from backend.services import access, principals
 from backend.services import freebusy as freebusy_service
-from backend.services import principals
 
 if TYPE_CHECKING:
   import fastapi
@@ -65,7 +65,8 @@ async def free_busy(ctx: Context, outbox: Resource) -> 'fastapi.Response':
     status, text = '3.7;Invalid calendar user', None
     principal = await principals.by_address(ctx.session, itip.normalize_address(attendee.value))
     if principal is not None:
-      mask = await ctx.privileges(Resource(outbox.kind.PRINCIPAL, '', principal=principal))
+      # what the principal granted; that everybody may look principals up must not count
+      mask = await access.privileges_on_owner(ctx.session, ctx.caller, principal)
       if mask & (Privilege.QUERY_FREEBUSY | Privilege.READ_FREE_BUSY):
         try:
           periods = await freebusy_service.busy_of(

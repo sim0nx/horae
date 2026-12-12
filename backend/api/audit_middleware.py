@@ -102,7 +102,11 @@ class AuditMiddleware:
     try:
       await self.app(scope, receive, capture)
     finally:
-      if status != THROTTLED:  # throttled requests are already rate-limited; recording them only lets attackers flood the log
+      # throttled requests are already rate-limited, and refused ones of nobody in particular (no account, no login name)
+      # would let anybody without an account fill the database
+      state = scope.get('state') or {}
+      nobody = not isinstance(state.get('principal'), Principal) and state.get('audit_actor_label') is None
+      if status != THROTTLED and not (nobody and status >= 400):
         await self._record(scope, status)
 
   async def _record(self, scope: Scope, status: int) -> None:

@@ -232,20 +232,22 @@ async def authenticate_api_key(request: fastapi.Request, session: DbSession, tok
     The principal of the key's owner.
 
   Raises:
-    Problem: 401 for an invalid key, 429 while the address is throttled.
+    Problem: 401 for an invalid key, 429 for an invalid key while the address is throttled.
   """
   settings = app_state.settings(request)
   database = app_state.database(request)
-  ip_key = throttle.ip_key(sessions.client_ip(request))
-  wait = await throttle.retry_after(database, [ip_key])
-  if wait is not None:
-    raise Problem(429, 'Too many attempts', f'retry in {wait} seconds', retry_after=wait)
+  ip_key = throttle.key_ip_key(sessions.client_ip(request))
 
   parsed = api_keys.parse(token)
   key = await session.scalar(sa.select(ApiKey).where(ApiKey.key_id == parsed[0])) if parsed is not None else None
   valid = parsed is not None and api_keys.secret_matches(parsed[1], key.secret_hash if key is not None else None)
   now = utcnow()
   if not valid or key is None or key.revoked_at is not None or (key.expires_at is not None and key.expires_at <= now):
+    # only a wrong key counts against the address and only a wrong key waits: one device with an old key
+    # must not lock out the valid keys behind the same address
+    wait = await throttle.retry_after(database, [ip_key])
+    if wait is not None:
+      raise Problem(429, 'Too many attempts', f'retry in {wait} seconds', retry_after=wait)
     await throttle.record_failure(database, [ip_key], settings.login)
     raise Problem(401, 'Invalid API key')
 

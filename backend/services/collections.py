@@ -349,6 +349,7 @@ def check_timezone(text: str) -> str | None:
     return None
   try:
     tree = ical.parse_tree(text.strip())
+    ical.check_zones(tree)
   except ical.InvalidCalendarError as exc:
     raise DavError(403, str(exc), cal('valid-calendar-data')) from exc
   if [item.name for item in tree.children] != ['VTIMEZONE']:

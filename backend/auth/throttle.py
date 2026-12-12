@@ -51,6 +51,20 @@ def ip_key(address: str | None) -> str:
   return f'ip:{address or "unknown"}'
 
 
+def key_ip_key(address: str | None) -> str:
+  """Throttle key of a client address for API keys, counted apart from passwords.
+
+  A device with an old key tries for ever; that must not delay the people who sign in from the same address.
+
+  Args:
+    address: The client address.
+
+  Returns:
+    The key.
+  """
+  return f'ip:key:{address or "unknown"}'
+
+
 def mfa_key(user_id: object) -> str:
   """Throttle key of second-factor attempts of a user.
 

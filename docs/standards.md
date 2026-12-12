@@ -39,6 +39,14 @@ plain folders with arbitrary files, which a calendar server must refuse.
 - Access is only ever granted, never denied; `invert` is refused, as `DAV:grant-only` and `DAV:no-invert` announce.
 - Private entries are shown to others as "Busy" instead of being hidden.
 
+## Limits
+
+To keep one event from slowing the server down for everybody, some valid but unusual things are refused, with the
+precondition `CALDAV:max-instances` or `valid-calendar-data`: series with more than 288 instances a day, with more than
+100,000 past instances, or that never take place; and time zone definitions whose rules are not yearly or monthly. An
+invitation that would fill the calendar of its recipient (more than 16 times a day, for example) is not delivered; the
+sender sees the schedule status 5.1.
+
 ## Not implemented
 
 - Invitations by e-mail (iMIP, RFC 6047) and between servers. Attendees without an account on this server get the

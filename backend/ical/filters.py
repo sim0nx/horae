@@ -272,13 +272,11 @@ def _alarm_in_range(parent: Component, tree: Component, alarm: Component, window
   prop = alarm.get('TRIGGER')
   from_end = prop is not None and (prop.param('RELATED') or '').upper() == 'END'
   margin = max(abs(offset) for offset in offsets)
-  found = ical.instances(tree, window.start - margin, window.end + margin + ical.DAY, timezone=timezone)
-  return any(
-    window.start <= (instance.end if from_end else instance.start) + offset < window.end
-    for instance in found
-    if instance.source is parent
-    for offset in offsets
-  )
+
+  def rings(instance: ical.Instance) -> bool:
+    return any(window.start <= (instance.end if from_end else instance.start) + offset < window.end for offset in offsets)
+
+  return ical.any_instance(tree, parent, window.start - margin, window.end + margin + ical.DAY, rings, timezone=timezone)
 
 
 def _children_match(node: CompFilter, component: Component, tree: Component, timezone: dt.tzinfo) -> bool:
@@ -305,8 +303,7 @@ def _in_window(node: CompFilter, window: TimeRange, candidates: list[Component],
     from backend.ical import freebusy  # noqa: PLC0415  # free/busy itself uses the filters' time range
 
     return [item for item in candidates if any(period.start < window.end and period.end > window.start for period in freebusy.periods_of(item))]
-  sources = [instance.source for instance in ical.instances(tree, window.start, window.end, timezone=timezone)]
-  return [candidate for candidate in candidates if any(source is candidate for source in sources)]
+  return [item for item in candidates if ical.any_instance(tree, item, window.start, window.end, lambda _: True, timezone=timezone)]
 
 
 def matches_calendar(node: CompFilter, tree: Component, timezone: dt.tzinfo) -> bool:

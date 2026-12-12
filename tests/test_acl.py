@@ -132,3 +132,22 @@ async def test_expand_property_and_principal_match(alice: Dav) -> None:
 
   match = await alice.report('/dav/principals/', '<D:principal-match><D:self/></D:principal-match>', depth='0')
   assert match.hrefs == ['/dav/principals/alice/']
+
+
+async def test_a_reader_cannot_change_properties_through_their_own_link(alice: Dav, bob: Dav) -> None:
+  """The link to a shared calendar lies in the reader's home; only name and colour there are their own."""
+  assert (await alice.proppatch(CALENDAR, set_='<X:note xmlns:X="urn:x">of the owner</X:note>')).status == 207
+  assert (await alice.request('ACL', CALENDAR, bob_gets('D:read'))).status == 200
+  bind = f'<D:bind><D:segment>alice</D:segment><D:href>{CALENDAR}</D:href></D:bind>'
+  assert (await bob.request('BIND', '/dav/calendars/bob/', bind)).status == 201
+  link = '/dav/calendars/bob/alice/'
+
+  assert 'HTTP/1.1 200' in (await bob.proppatch(link, set_='<D:displayname>Mine</D:displayname>')).text
+  for change in (
+    {'set_': '<X:note xmlns:X="urn:x">of the reader</X:note>'},
+    {'remove': '<X:note xmlns:X="urn:x"/>'},
+    {'set_': '<X:new xmlns:X="urn:x">x</X:new>'},
+  ):
+    assert 'HTTP/1.1 403' in (await bob.proppatch(link, **change)).text
+
+  assert 'of the owner' in (await alice.propfind(CALENDAR, 'X:note xmlns:X="urn:x"')).text

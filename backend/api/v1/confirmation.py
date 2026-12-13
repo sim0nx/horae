@@ -76,9 +76,10 @@ async def _offered(request: fastapi.Request, session: DbSession, user: User, met
     raise Problem(409, 'Conflict', 'this account cannot confirm that way')
 
 
-async def _reserve(request: fastapi.Request, user: User) -> list[str]:
-  # counted before the proof is checked, together with the second factors at sign-in, the address included
-  keys = [throttle.mfa_key(user.id), throttle.ip_key(sessions.client_ip(request))]
+async def _reserve(request: fastapi.Request, user_session: UserSession) -> list[str]:
+  # counted before the proof is checked, per session and per address; never in the `mfa:` bucket of the account,
+  # which a stolen session could otherwise fill to lock the owner out of signing in
+  keys = [throttle.confirm_key(user_session.id), throttle.ip_key(sessions.client_ip(request))]
   wait = await throttle.reserve(app_state.database(request), keys, app_state.settings(request).login)
   if wait is not None:
     raise Problem(429, 'Too many attempts', f'retry in {wait} seconds', retry_after=wait)
@@ -120,7 +121,7 @@ async def confirm_password(body: PasswordProof, request: fastapi.Request, sessio
   """
   user, user_session = current
   await _offered(request, session, user, ConfirmationMethod.PASSWORD)
-  keys = await _reserve(request, user)
+  keys = await _reserve(request, user_session)
   ok = await passwords.verify_password(user.password_hash, body.password)
   await _finish(session, user_session, keys, ok=ok, message='the password is wrong')
 
@@ -137,7 +138,7 @@ async def confirm_totp(body: CodeProof, request: fastapi.Request, session: DbSes
   """
   user, user_session = current
   await _offered(request, session, user, ConfirmationMethod.TOTP)
-  keys = await _reserve(request, user)
+  keys = await _reserve(request, user_session)
   ok = await mfa.verify_totp(session, app_state.secretbox(request), user, body.code)
   await _finish(session, user_session, keys, ok=ok, message='the code is wrong or was used already; wait for the next one')
 
@@ -174,6 +175,6 @@ async def webauthn_verify(body: KeyProof, request: fastapi.Request, session: DbS
   await _offered(request, session, user, ConfirmationMethod.WEBAUTHN)
   challenge, user_session.webauthn_challenge = user_session.webauthn_challenge, None
   await session.commit()  # a challenge is usable once, also when this attempt fails (the failure path rolls back)
-  keys = await _reserve(request, user)
+  keys = await _reserve(request, user_session)
   ok = await mfa.authenticate(session, app_state.settings(request).webauthn, user, challenge, body.credential)
   await _finish(session, user_session, keys, ok=ok, message='the security key was not accepted')

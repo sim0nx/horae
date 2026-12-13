@@ -36,21 +36,35 @@ def test_any_instance_agrees_with_all_instances(rule: str) -> None:
       assert ical.any_instance(tree, source, start, end, lambda _: True) == any(item.source is source for item in found), (start, end)
 
 
-def test_a_window_reaching_too_far_into_a_series_is_refused() -> None:
-  # a series the server would store (some 347 days of every five minutes, the densest and the longest past it
-  # allows) must not be walked to a window a year out: the walk costs as many steps as there are instances
-  # from the start of the series to the window, and that is refused before it runs, not after
-  now = dt.datetime.now(dt.UTC)
-  start = (now - dt.timedelta(days=347)).replace(hour=0, minute=0, second=0, microsecond=0)
-  text = event(
+def _dense(days_ago: int) -> str:
+  # every five minutes, the densest series the server stores
+  start = (dt.datetime.now(dt.UTC) - dt.timedelta(days=days_ago)).replace(hour=0, minute=0, second=0, microsecond=0)
+  return event(
     'dense',
     start=start.strftime('%Y%m%dT%H%M%SZ'),
-    end=(start + dt.timedelta(hours=1)).strftime('%Y%m%dT%H%M%SZ'),
+    end=(start + dt.timedelta(minutes=1)).strftime('%Y%m%dT%H%M%SZ'),
     rrule='FREQ=MINUTELY;INTERVAL=5',
   )
+
+
+def test_a_window_reaching_too_far_into_a_series_leaves_it_out(caplog: pytest.LogCaptureFixture) -> None:
+  # the walk to a window costs as many steps as there are instances from the start of the series: a window
+  # years out is refused before it runs, and the object is left out instead of failing the whole request
+  now = dt.datetime.now(dt.UTC)
+  tree = ical.parse_tree(_dense(347))  # the longest past the server stores for this density
   ical.new_budget()
-  with pytest.raises(ical.TooManyInstancesError):
-    ical.instances(ical.parse_tree(text), now, now + dt.timedelta(days=365))
+  assert ical.instances(tree, now + dt.timedelta(days=4 * 365), now + dt.timedelta(days=4 * 365 + 7)) == []
+  assert not ical.any_instance(tree, ical.main_components(tree)[0], now + dt.timedelta(days=4 * 365), now + dt.timedelta(days=4 * 366), lambda _: True)
+  assert ical.budget().spent < 1  # refused, not walked
+  assert 'dense' in caplog.text
+
+
+def test_a_stored_series_can_be_calculated_for_years() -> None:
+  # what is accepted when storing must not become uncalculable weeks later: the walk may go five times as far
+  day = dt.datetime.now(dt.UTC).replace(hour=0, minute=0, second=0, microsecond=0) + dt.timedelta(days=365)
+  tree = ical.parse_tree(_dense(347))
+  ical.new_budget()
+  assert len(ical.instances(tree, day, day + dt.timedelta(days=1), limit=1000)) == 288  # a whole day: no instance at its edges
 
 
 def test_a_series_within_what_can_be_walked_still_calculates() -> None:

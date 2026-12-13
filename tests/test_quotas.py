@@ -104,6 +104,21 @@ async def test_the_stored_size_counts_bytes_not_characters(alice: Dav, settings:
   assert (await quotas.usage(db, owner.id, settings.dav)).size == len(stored.encode())
 
 
+async def test_a_backslash_in_a_property_is_counted_and_breaks_nothing(alice: Dav, settings: Settings, db: AsyncSession) -> None:
+  # PostgreSQL reads backslashes in a text cast to bytea as escapes: `\q` failed every later count, so every write
+  # of the owner (or of a shared calendar's owner, by anybody who may write its properties) answered 400
+  value = 'C:\\q\\files\\x41'
+  assert 'HTTP/1.1 200' in (await alice.proppatch(CALENDAR, set_=f'<X:path xmlns:X="urn:x">{value}</X:path>')).text
+  assert (await alice.put(f'{CALENDAR}a.ics', event('a'))).status == 201
+  owner = await db.scalar(sa.select(DavPrincipal).where(DavPrincipal.name == 'alice'))
+  assert owner is not None
+  item_size = await db.scalar(sa.select(Item.size).where(Item.name == 'a.ics'))
+  stored = await db.scalar(sa.select(DeadProperty.value))
+  assert stored is not None
+  assert value in stored
+  assert (await quotas.usage(db, owner.id, settings.dav)).size == (item_size or 0) + len(stored.encode())
+
+
 async def test_copying_an_object_counts_its_properties(alice: Dav, limit: Any) -> None:
   limit(max_storage_mb=1)
   # an object of some 350 kB with 200 kB of properties: both fit once into 1 MiB, the copy of both does not
@@ -225,6 +240,30 @@ async def test_all_calculations_of_a_request_share_one_limit() -> None:
   ical.budget().spent = ical.MAX_CALCULATION + 1
   with pytest.raises(ical.TooManyInstancesError):
     await compute.run(ical.instances, tree, start, start + dt.timedelta(days=30))
+
+
+async def test_a_series_too_long_to_walk_leaves_the_calendar_usable(alice: Dav, monkeypatch: pytest.MonkeyPatch) -> None:
+  # one series the server accepted must never make a whole calendar fail: it is calculated for years, and
+  # beyond what can be walked it is left out of the answer, which holds everything else
+  now = dt.datetime.now(dt.UTC)
+  stamp = '%Y%m%dT%H%M%SZ'
+  start = (now - dt.timedelta(days=340)).replace(hour=0, minute=0, second=0, microsecond=0)
+  dense = event('dense', start=start.strftime(stamp), end=(start + dt.timedelta(minutes=1)).strftime(stamp), rrule='FREQ=MINUTELY;INTERVAL=5')
+  assert (await alice.put(f'{CALENDAR}dense.ics', dense)).status == 201
+  soon = now + dt.timedelta(days=21)
+  assert (await alice.put(f'{CALENDAR}other.ics', event('other', start=soon.strftime(stamp), end=(soon + dt.timedelta(hours=1)).strftime(stamp)))).status == 201
+  low, high = (now + dt.timedelta(days=20)).strftime(stamp), (now + dt.timedelta(days=27)).strftime(stamp)
+  query = (
+    '<C:calendar-query><D:prop><D:getetag/></D:prop><C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VEVENT">'
+    f'<C:time-range start="{low}" end="{high}"/></C:comp-filter></C:comp-filter></C:filter></C:calendar-query>'
+  )
+
+  found = await alice.report(CALENDAR, query)
+  assert (found.status, 'dense.ics' in found.text, 'other.ics' in found.text) == (207, True, True)
+
+  monkeypatch.setattr(ical, 'MAX_WALK', 50_000)  # as if years had passed
+  found = await alice.report(CALENDAR, query)
+  assert (found.status, 'dense.ics' in found.text, 'other.ics' in found.text) == (207, False, True)
 
 
 async def test_requests_do_not_share_their_time(alice: Dav) -> None:

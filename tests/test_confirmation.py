@@ -93,6 +93,18 @@ async def test_a_wrong_proof_also_counts_against_the_address(client: httpx2.Asyn
   assert [row.failures for row in addresses] == [1]  # the sign-in refunded its attempt; only the wrong proof remains
 
 
+async def test_a_stolen_session_cannot_lock_out_the_owner(app: fastapi.FastAPI, client: httpx2.AsyncClient, bob: User, db: AsyncSession) -> None:
+  # wrong proofs count in a bucket of their own session: the second factor at sign-in and the owner's other
+  # sessions (e.g. to change the password after noticing the theft) stay usable
+  token = (await logged_in(client, 'bob@example.org'))['csrf_token']
+  found = [(await client.post('/api/v1/me/confirmation/password', json={'password': 'x'}, headers=csrf(token))).status_code for _ in range(8)]
+  assert found[-1] == 429
+
+  assert await db.scalar(sa.select(LoginThrottle).where(LoginThrottle.key == f'mfa:{bob.id}')) is None
+  async with browser(app) as other:
+    await confirm(other, (await logged_in(other, 'bob@example.org'))['csrf_token'])
+
+
 @pytest.mark.usefixtures('bob')
 async def test_with_a_code(client: httpx2.AsyncClient, db: AsyncSession) -> None:
   token = (await logged_in(client, 'bob@example.org'))['csrf_token']

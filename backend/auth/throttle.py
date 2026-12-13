@@ -101,6 +101,21 @@ def mfa_key(user_id: object) -> str:
   return f'mfa:{user_id}'
 
 
+def confirm_key(session_id: object) -> str:
+  """Throttle key of the confirmations of one session (password, code or key before a sensitive change).
+
+  Apart from `mfa_key`: wrong proofs from a stolen session must not lock the account out of signing in with its
+  second factor, nor its owner out of confirming in another session, e.g. to change the password.
+
+  Args:
+    session_id: The id of the `UserSession`.
+
+  Returns:
+    The key.
+  """
+  return f'confirm:{session_id}'
+
+
 def _free_failures(key: str, settings: LoginSettings) -> int:
   return settings.free_failures * (IP_ALLOWANCE_FACTOR if key.startswith('ip:') else 1)
 

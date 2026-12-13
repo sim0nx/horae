@@ -87,9 +87,14 @@ async def usage(session: AsyncSession, owner_id: uuid.UUID, settings: DavSetting
   owned = sa.select(Collection.id).where(Collection.owner_id == owner_id, Collection.kind.in_(_COUNTED))
   inside = Item.collection_id.in_(owned)
   objects, size = (await session.execute(sa.select(sa.func.count(), sa.func.coalesce(sa.func.sum(Item.size), 0)).where(inside))).one()
-  # the bytes of the properties, not their characters: the limits are in bytes, as `Item.size` is (CAST to a
-  # binary string counts bytes on SQLite and on PostgreSQL alike)
-  length = sa.select(sa.func.coalesce(sa.func.sum(sa.func.length(sa.cast(DeadProperty.value, sa.LargeBinary))), 0))
+  # the bytes of the properties, not their characters: the limits are in bytes, as `Item.size` is. PostgreSQL has
+  # octet_length; a CAST to bytea there would parse backslashes as escapes and fail on text like `C:\q`. SQLite
+  # counts the bytes of a text CAST to a BLOB
+  if session.get_bind().dialect.name == 'postgresql':
+    octets = sa.func.octet_length(DeadProperty.value)
+  else:
+    octets = sa.func.length(sa.cast(DeadProperty.value, sa.LargeBinary))
+  length = sa.select(sa.func.coalesce(sa.func.sum(octets), 0))
   of_collections = await session.scalar(length.where(DeadProperty.collection_id.in_(owned))) or 0
   of_items = await session.scalar(length.where(DeadProperty.item_id.in_(sa.select(Item.id).where(inside)))) or 0
   return Usage(int(objects), int(size) + int(of_collections) + int(of_items), settings)

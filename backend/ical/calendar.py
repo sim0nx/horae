@@ -31,6 +31,9 @@ MAX_ZONE_CHANGES = 1000
 MAX_CALCULATION = 5.0
 _budget: contextvars.ContextVar['Budget | None'] = contextvars.ContextVar('calculation', default=None)
 MAX_PAST_INSTANCES = 100_000
+# instances one walk of a series may pass on the way to a part of a window (about 0.6 s, measured: some 800,000 a
+# second). Five times what may be stored, so that a series accepted today can be calculated for years to come
+MAX_WALK = 500_000
 _WEEKDAYS = ('MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU')
 _FREQUENCIES = ('YEARLY', 'MONTHLY', 'WEEKLY', 'DAILY', 'HOURLY', 'MINUTELY', 'SECONDLY')
 # may be negative, smallest and largest absolute value
@@ -624,6 +627,14 @@ class TooManyInstancesError(ValueError):
   """The window holds more instances than the server computes."""
 
 
+class _UnwalkableError(Exception):
+  """A window reaches so far into a series that the walk to it would cost too much.
+
+  Not a `TooManyInstancesError`: that one fails the whole request, this one leaves the object out (`instances`,
+  `any_instance`), so that one stored series cannot make a whole calendar or the free/busy of its owner unusable.
+  """
+
+
 @dataclasses.dataclass(slots=True)
 class Budget:
   """Time used for calculating instances, shared by everything one request does.
@@ -689,10 +700,18 @@ def instances(tree: Component, start: dt.datetime, end: dt.datetime, *, timezone
     return _expand(tree, start, end, timezone=timezone, limit=limit, cut=cut)
   except TooManyInstancesError:
     raise
+  except _UnwalkableError:
+    logger.warning('a series is left out: the window reaches too far into it (UID %r)', _uid(tree))
+    return []
   except Exception:
     # stored before a check existed: leave it out, so that one broken object does not make the whole calendar unusable
     logger.exception('cannot calculate the instances of a stored object')
     return []
+
+
+def _uid(tree: Component) -> str:
+  # for the log: the UID names the object without its private details
+  return next((component.value('UID') for component in main_components(tree)), '?')
 
 
 def _expand(tree: Component, start: dt.datetime, end: dt.datetime, *, timezone: dt.tzinfo, limit: int, cut: bool) -> list[Instance]:
@@ -733,8 +752,8 @@ def _walk(tree: Component, start: dt.datetime, end: dt.datetime, *, timezone: dt
     Each instance once.
 
   Raises:
-    TooManyInstancesError: If the request has used up its time for calculations, or if the window reaches
-      too far into a series to be calculated within it.
+    TooManyInstancesError: If the request has used up its time for calculations.
+    _UnwalkableError: If the window reaches too far into a series to be calculated.
   """
   components = main_components(tree)
   if not components:
@@ -773,9 +792,9 @@ def _walk(tree: Component, start: dt.datetime, end: dt.datetime, *, timezone: dt
     if time_used.spent > MAX_CALCULATION:
       raise TooManyInstancesError('the request needs too much time to calculate recurring events')
     # the walk of this part costs as many steps as there are instances from the start of the series to its end
-    # (as `_check_history` counts them when storing); more than allowed: refuse before walking, not after
-    if sum(_past_instances(rule, from_start, until) for from_start, rule in walks) > MAX_PAST_INSTANCES:
-      raise TooManyInstancesError('the window reaches too far into the series')
+    # (estimated as `_check_history` does when storing); more than allowed: refuse before walking, not after
+    if sum(_past_instances(rule, from_start, until) for from_start, rule in walks) > MAX_WALK:
+      raise _UnwalkableError('the window reaches too far into the series')
     clock = time.thread_time()
     # the library compares floating times and dates loosely, so ask for a little more and test exactly below
     part = query.between(_shift(begin, -times.MAX_OFFSET), _shift(until, times.MAX_OFFSET))
@@ -824,6 +843,9 @@ def any_instance(
     return any(item.source is source and wanted(item) for item in _walk(tree, start, end, timezone=timezone))
   except TooManyInstancesError:
     raise
+  except _UnwalkableError:
+    logger.warning('a series is left out: the window reaches too far into it (UID %r)', _uid(tree))
+    return False
   except Exception:
     logger.exception('cannot calculate the instances of a stored object')  # see `instances`
     return False

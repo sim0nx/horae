@@ -50,3 +50,8 @@ uv run horae create-admin --email admin@example.org --full-name Admin
 
 The backend serves the committed build in `frontend/dist`: rebuild it after changing the frontend
 (`frontend/scripts/npm.sh run build`). More in [`frontend/README.md`](frontend/README.md).
+
+## Licence
+
+[GNU Affero General Public License, version 3](LICENSE) (`AGPL-3.0-only`). Whoever lets other people use a changed version
+over a network has to offer them its source.

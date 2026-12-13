@@ -28,7 +28,7 @@ WORKDIR /app
 # dependencies first: this layer is reused while only the sources change
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --extra postgresql --no-install-project
-COPY README.md alembic.ini ./
+COPY README.md LICENSE alembic.ini ./
 COPY alembic/ ./alembic/
 COPY backend/ ./backend/
 RUN uv sync --frozen --no-dev --extra postgresql

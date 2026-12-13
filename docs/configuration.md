@@ -40,4 +40,9 @@ SQLite is the default and fine for small installations. For many users or severa
 `https://horae.example.org/api/v1/auth/oidc/callback` there. Which groups get which roles is set in the web interface
 under Settings.
 
+To [confirm sensitive changes](access.md#sensitive-changes), horae asks the provider for a new sign-in and checks the claim
+`auth_time` in the ID token. The standard requires it, but some providers only send it after it is switched on. Without it users
+cannot confirm by single sign-on; those who have no password, authenticator app or security key then cannot create app
+passwords.
+
 Applications on phones and computers cannot use single sign-on; they use app passwords.

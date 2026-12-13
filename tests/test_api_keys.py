@@ -18,7 +18,7 @@ from backend.db.models import ApiKey, ServiceAccount, User, UserStatus
 from backend.services import users as user_service
 from backend.settings import ApiKeySettings, Settings
 from tests.conftest import STRONG_PASSWORD, make_key, make_user
-from tests.test_auth import browser, csrf, logged_in
+from tests.test_auth import browser, confirm, csrf, logged_in
 
 pytestmark = pytest.mark.anyio
 
@@ -38,6 +38,7 @@ async def admin_session(client: httpx2.AsyncClient, db: AsyncSession) -> str:
 
 
 async def create_key(client: httpx2.AsyncClient, token: str, **body: Any) -> httpx2.Response:
+  await confirm(client, token)
   return await client.post('/api/v1/me/api-keys', json={'name': 'ci', 'expires_in_days': 30} | body, headers=csrf(token))
 
 
@@ -118,8 +119,8 @@ async def test_key_cannot_manage_credentials_or_self_service(client: httpx2.Asyn
     for method, path, body in [
       ('POST', '/api/v1/me/api-keys', {'name': 'x', 'expires_in_days': 1}),
       ('GET', '/api/v1/me/sessions', None),
-      ('PUT', '/api/v1/me/password', {'current_password': 'x', 'new_password': 'y'}),
-      ('POST', '/api/v1/me/totp', {'password': 'x'}),
+      ('PUT', '/api/v1/me/password', {'new_password': 'y'}),
+      ('POST', '/api/v1/me/totp', None),
     ]:
       response = await anonymous.request(method, path, json=body, headers=bearer(token))
       assert response.status_code == 403, (path, response.text)
@@ -251,6 +252,7 @@ async def test_expiry_policy(
 async def test_non_expiring_service_account_key(client: httpx2.AsyncClient, anonymous: httpx2.AsyncClient, admin_session: str) -> None:
   account_id = (await client.post('/api/v1/service-accounts', json={'name': 'ci'}, headers=csrf(admin_session))).json()['id']
 
+  await confirm(client, admin_session)
   created = await client.post(f'/api/v1/service-accounts/{account_id}/api-keys', json={'name': 'forever'}, headers=csrf(admin_session))
 
   assert created.status_code == 201
@@ -315,6 +317,7 @@ async def test_service_account_lifecycle(client: httpx2.AsyncClient, anonymous: 
   assert (await client.post('/api/v1/service-accounts', json={'name': 'ci-sync'}, headers=csrf(admin_session))).status_code == 409
   assert (await client.post('/api/v1/service-accounts', json={'name': 'Bad Name'}, headers=csrf(admin_session))).status_code == 422
 
+  await confirm(client, admin_session)
   key = await client.post(f'/api/v1/service-accounts/{account_id}/api-keys', json={'name': 'pipeline', 'expires_in_days': 90}, headers=csrf(admin_session))
   assert key.status_code == 201
   token = key.json()['token']
@@ -345,6 +348,7 @@ async def test_service_account_roles(client: httpx2.AsyncClient, anonymous: http
   assert created.status_code == 201
   body = created.json()
   assert ([role['name'] for role in body['roles']], body['permissions']) == (['resource-manager'], ['resource.manage'])
+  await confirm(client, admin_session)
   token = (await client.post(f'/api/v1/service-accounts/{body["id"]}/api-keys', json={'name': 'ci', 'expires_in_days': 1}, headers=csrf(admin_session))).json()[
     'token'
   ]

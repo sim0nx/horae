@@ -189,5 +189,8 @@ async def set_password(user_id: uuid.UUID, body: PasswordSet, request: fastapi.R
   Returns:
     The user.
   """
-  user = await user_service.admin_set_password(session, actor, await _load(request, session, user_id), body.password, must_change=body.must_change)
+  user = await user_service.admin_set_password(
+    session, actor, await _load(request, session, user_id), body.password, must_change=body.must_change, revoke_api_keys=body.revoke_api_keys
+  )
+  request.state.audit_details = {'revoke_api_keys': body.revoke_api_keys}
   return UserOut.of(user)

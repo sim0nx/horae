@@ -46,7 +46,7 @@ repos:
         require_serial: true
         language: unsupported
         types: [python]
-        files: ^backend/
+        files: ^(backend|tools)/
 
       - id: local-ty
         name: ty check
@@ -62,7 +62,7 @@ repos:
         require_serial: true
         language: unsupported
         pass_filenames: false
-        files: ^(backend/|tests/|alembic/|config\.yaml_sample$|pyproject\.toml$|uv\.lock$)
+        files: ^(backend/|tools/|tests/|alembic/|config\.yaml_sample$|pyproject\.toml$|uv\.lock$)
 
       - id: uv-lock
         name: uv.lock up to date

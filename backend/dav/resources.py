@@ -3,6 +3,7 @@
 import dataclasses
 import enum
 import urllib.parse
+from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING
 
 import sqlalchemy as sa
@@ -294,7 +295,7 @@ async def privileges(session: AsyncSession, caller: Caller, resource: Resource) 
 
 
 async def members(session: AsyncSession, caller: Caller, resource: Resource) -> list[Resource]:
-  """Members of a resource the caller may see.
+  """Members of a resource the caller may see, except the objects of a collection (see `member_parts`).
 
   Args:
     session: The database session.
@@ -319,11 +320,26 @@ async def members(session: AsyncSession, caller: Caller, resource: Resource) -> 
       return [home_of(principal, resource.home) for principal in (caller.principal, *groups)]
     case ResourceKind.HOME:
       return await _home_members(session, caller, resource)
-    case ResourceKind.COLLECTION if resource.collection is not None:
-      rows = await session.scalars(sa.select(Item).where(Item.collection_id == resource.collection.id).order_by(Item.name))
-      return [object_in(resource, row.name, row) for row in rows.all()]
     case _:
       return []
+
+
+async def member_parts(session: AsyncSession, caller: Caller, resource: Resource) -> AsyncIterator[list[Resource]]:
+  """Members of any resource, also the objects of a collection, bit by bit (see `items.in_parts`).
+
+  Args:
+    session: The database session.
+    caller: Who asks.
+    resource: The collection resource.
+
+  Yields:
+    Some of the members (depth 1).
+  """
+  if resource.kind != ResourceKind.COLLECTION or resource.collection is None:
+    yield await members(session, caller, resource)
+    return
+  async for part in items.in_parts(session, Item.collection_id == resource.collection.id):
+    yield [object_in(resource, row.name, row) for row in part]
 
 
 async def _home_members(session: AsyncSession, caller: Caller, home: Resource) -> list[Resource]:

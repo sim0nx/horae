@@ -1,4 +1,4 @@
-"""`horae import-davical`: accounts, calendars, contacts and, above all, that nobody gets more access than in DAViCal."""
+"""`tools.davical_import`: accounts, calendars, contacts and, above all, that nobody gets more access than in DAViCal."""
 
 import asyncio
 import csv
@@ -13,15 +13,15 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.cli import main
 from backend.dav.privileges import LEVEL_PRIVILEGES, AccessLevel, Privilege
-from backend.davical.access import Rules, in_davical, in_horae, privileges_of, translate
 from backend.db.engine import Database
 from backend.db.models import Collection, CollectionKind, DavPrincipal, Item, User, UserStatus
 from backend.services import access, collections, principals, users
 from backend.settings import DatabaseSettings, Settings
 from tests.conftest import POSTGRES_URL, migrate
 from tests.davical_sample import ALL, FREE_BUSY, READ, SCHEMA, WRITE, fill
+from tools.davical_import.__main__ import main
+from tools.davical_import.access import Rules, in_davical, in_horae, privileges_of, translate
 
 pytestmark = pytest.mark.anyio
 
@@ -85,7 +85,7 @@ def target(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> str:
   """An empty horae database, used by the command."""
   url = f'sqlite:///{tmp_path / "horae.db"}'
   migrate(url)
-  monkeypatch.setattr('backend.settings.get_settings', lambda: Settings(database=DatabaseSettings(url=url)))
+  monkeypatch.setattr('tools.davical_import.__main__.get_settings', lambda: Settings(database=DatabaseSettings(url=url)))
   return url
 
 
@@ -98,7 +98,7 @@ async def session(target: str) -> AsyncIterator[AsyncSession]:
 
 
 async def run(*arguments: str) -> int:
-  return await asyncio.to_thread(main, ['import-davical', *arguments])
+  return await asyncio.to_thread(main, [*arguments])
 
 
 async def principal(session: AsyncSession, name: str) -> DavPrincipal:

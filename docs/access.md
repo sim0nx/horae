@@ -29,6 +29,22 @@ withdrawn without touching anything else. It is shown once and only its hash is 
 | `collection.manage` | settings and sharing of every calendar and address book, not their content |
 | `audit.read` | the audit log |
 
+`user.manage` is a powerful permission. Whoever has it cannot touch accounts with permissions they lack themselves, but they
+can reach the calendars and contacts of ordinary users: by setting a new password and signing in, or by joining a group that
+something is shared with. Both are in the audit log. Give it only to people who may see this data.
+
+## Sensitive changes
+
+Creating an app password, linking a single sign-on account, and changing the password or the second factors need a
+confirmation, so that a browser left open or a stolen session is not enough. It can be given with whatever the account has: the
+password, a code of the authenticator app, a security key, or a new sign-in at the single sign-on provider. It holds for five
+minutes, in this browser session only.
+
+When an administrator resets a password, the sessions of the user end. For an account that was taken over, tick "Also revoke all
+app passwords": otherwise devices that are set up already keep working.
+
+A second factor can be required for everybody under **Settings**. Single sign-on counts as one.
+
 The roles `admin`, `resource-manager` and `user` exist from the start; more can be added.
 
 Administrators do not see calendars that nobody shared with them. They can change the sharing, which is written to the
@@ -40,12 +56,13 @@ A calendar or address book is shared with a person, a group, or everybody with a
 
 | Level | Allows |
 |---|---|
-| Only free or busy | seeing when the owner is busy, nothing else |
+| Only free or busy | seeing when the owner is busy, nothing else; only for calendars |
 | Read | reading |
 | Read and write | also adding, changing and deleting entries |
 | Manage and share | also settings and sharing |
 
-**Share everything** gives the same access to all calendars and address books of a person, also future ones.
+**Share everything** gives the same access to all calendars and address books of a person, also future ones. With "Only free or busy" it covers the calendars, not the
+address books.
 
 Entries marked private or confidential are shown to others only as "Busy". Applications that read the full access
 control list (RFC 3744) see and set the single privileges; a combination that is none of the levels is shown as "Custom".

@@ -168,10 +168,12 @@ class PasswordSet(Strict):
   Attributes:
     password: The new password.
     must_change: The user must choose a new one at the next login.
+    revoke_api_keys: Also revoke all app passwords of the user, for an account that was taken over.
   """
 
   password: Password
   must_change: bool = True
+  revoke_api_keys: bool = False
 
 
 class UserList(pydantic.BaseModel):

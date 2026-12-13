@@ -15,7 +15,7 @@ from backend.dav.privileges import Privilege
 from backend.db.engine import DbSession
 from backend.db.models import Collection, CollectionKind, Item
 from backend.ical import vcard
-from backend.services import access, items
+from backend.services import access, items, locks
 from backend.services import contacts as contact_service
 from backend.services.contacts import Address, ContactData, Typed
 
@@ -284,8 +284,11 @@ async def list_contacts(
     for row, mask in await access.accessible(session, caller)
     if row.kind == CollectionKind.ADDRESSBOOK and mask & Privilege.READ_CONTENT and (collection is None or row.id in collection)
   }
-  rows, total = await contact_service.search(session, [row for row, _mask in books.values()], q, offset=offset, limit=limit)
-  return ContactPage(items=[_present(row, books[row.collection_id][1], with_photo=False) for row in rows], total=total)
+  page, total = await contact_service.search(session, [row for row, _mask in books.values()], q, offset=offset, limit=limit)
+  found: list[ContactOut] = []
+  async for part in items.by_id(session, page):  # cards may hold large pictures, which the list leaves out
+    found += [_present(row, books[row.collection_id][1], with_photo=False) for row in part]
+  return ContactPage(items=found, total=total)
 
 
 @router.post('', status_code=201)
@@ -360,6 +363,7 @@ async def delete_contact(item_id: uuid.UUID, request: fastapi.Request, session: 
   if not mask & Privilege.UNBIND:
     raise DavError(403, 'you cannot change this address book')
   seq = await items.lock_collection(session, collection)
+  await locks.check(session, collection, item.name, membership=True)
   current = await items.find(session, collection, item.name)
   if current is None:
     raise DavError(404, 'not found')

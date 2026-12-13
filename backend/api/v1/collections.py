@@ -1,10 +1,12 @@
 """Calendars and address books: own and shared ones, sharing, import and export."""
 
 import datetime as dt
+import enum
 import uuid
-from typing import Annotated
+from typing import Annotated, Any
 
 import fastapi
+import fastapi.responses
 import pydantic
 import sqlalchemy as sa
 
@@ -23,8 +25,8 @@ from backend.db.base import utcnow
 from backend.db.engine import DbSession
 from backend.db.models import Binding, Collection, CollectionKind, DavPrincipal, Item
 from backend.ical import calendar as ical
-from backend.ical import contentlines, retrieval, times
-from backend.services import access, collections, compute, free_busy_links, groups, items, quotas, scheduling, transfer
+from backend.ical import retrieval, times
+from backend.services import access, collections, compute, free_busy_links, groups, items, locks, quotas, scheduling, transfer
 from backend.services import principals as principal_service
 from backend.services.access import Caller
 
@@ -127,6 +129,24 @@ class CollectionUpdate(Strict):
   sort_order: int | None = pydantic.Field(default=None, ge=0, le=100_000)
   timezone: str | None = None
   transparent: bool | None = None
+
+
+class CollectionSort(enum.StrEnum):
+  """What the list of all collections can be ordered by.
+
+  Attributes:
+    OWNER: Name of the owner, then kind and name.
+    DISPLAY_NAME: Name.
+    KIND: Calendars first, or address books.
+    ITEMS: Number of entries.
+    UPDATED_AT: Last change.
+  """
+
+  OWNER = 'owner'
+  DISPLAY_NAME = 'display_name'
+  KIND = 'kind'
+  ITEMS = 'items'
+  UPDATED_AT = 'updated_at'
 
 
 class CollectionPage(pydantic.BaseModel):
@@ -290,6 +310,9 @@ async def list_all_collections(
   manager: CollectionManager,
   q: Annotated[str, fastapi.Query(max_length=200)] = '',
   owner_id: uuid.UUID | None = None,
+  kind: CollectionKind | None = None,
+  sort: CollectionSort = CollectionSort.OWNER,
+  descending: bool = False,
   offset: Annotated[int, fastapi.Query(ge=0)] = 0,
   limit: Annotated[int, fastapi.Query(ge=1, le=200)] = 50,
 ) -> CollectionPage:
@@ -301,6 +324,9 @@ async def list_all_collections(
     manager: Holds `collection.manage`.
     q: Part of the name of the collection or its owner.
     owner_id: Only of this owner.
+    kind: Only calendars or only address books.
+    sort: What to order by.
+    descending: The other way round.
     offset: Page start.
     limit: Page size.
 
@@ -310,12 +336,24 @@ async def list_all_collections(
   query = sa.select(Collection).join(DavPrincipal, DavPrincipal.id == Collection.owner_id).where(Collection.kind.in_(OBJECT_KINDS))
   if owner_id is not None:
     query = query.where(Collection.owner_id == owner_id)
+  if kind is not None:
+    query = query.where(Collection.kind == kind)
   if q.strip():
     needle = q.strip().lower()
     columns = (Collection.display_name, DavPrincipal.display_name, DavPrincipal.name)
     query = query.where(sa.or_(*(sa.func.lower(column).contains(needle, autoescape=True) for column in columns)))
   total = await session.scalar(sa.select(sa.func.count()).select_from(query.with_only_columns(Collection.id).subquery())) or 0
-  order = (sa.func.lower(DavPrincipal.display_name), Collection.kind, sa.func.lower(Collection.display_name), Collection.id)
+  owner, name = sa.func.lower(DavPrincipal.display_name), sa.func.lower(Collection.display_name)
+  items_of = sa.select(sa.func.count()).select_from(Item).where(Item.collection_id == Collection.id).scalar_subquery()
+  columns_of: dict[CollectionSort, sa.ColumnElement[Any]] = {
+    CollectionSort.OWNER: owner,
+    CollectionSort.DISPLAY_NAME: name,
+    CollectionSort.KIND: sa.case((Collection.kind == CollectionKind.CALENDAR, 0), else_=1),
+    CollectionSort.ITEMS: items_of,
+    CollectionSort.UPDATED_AT: Collection.__table__.c.updated_at,
+  }
+  first = columns_of[sort]
+  order = (first.desc() if descending else first.asc(), owner, Collection.kind, name, Collection.id)
   rows = list((await session.scalars(query.order_by(*order).offset(offset).limit(limit))).all())
   return CollectionPage(items=await present(session, caller, manager, rows), total=total)
 
@@ -409,6 +447,7 @@ async def update_collection(
     return (await present(session, caller, principal, [_audited(request, row)]))[0]
 
   row = _audited(request, await administrable(session, caller, principal, collection_id))
+  await locks.check(session, row)
   for name in ('display_name', 'description', 'sort_order', 'transparent'):
     value = getattr(body, name)
     if value is not None:
@@ -443,6 +482,7 @@ async def delete_collection(collection_id: uuid.UUID, request: fastapi.Request, 
     await collection_of(session, caller, collection_id, Privilege.READ)  # 404 if the caller may not even see it
     raise DavError(403, 'only the owner can delete this collection')
   await items.lock_collection(session, row)
+  await locks.check_everything(session, row)
   await scheduling.delete_collection(session, row, settings=app_state.settings(request).dav)
 
 
@@ -463,7 +503,8 @@ async def list_collection_grants(collection_id: uuid.UUID, session: DbSession, c
     The grants.
   """
   row = await administrable(session, caller, principal, collection_id)
-  inherited = [grant for grant in await collections.grants_on(session, row.owner) if grant.mask & Privilege.READ]
+  shown = Privilege.READ_CONTENT if row.kind == CollectionKind.ADDRESSBOOK else Privilege.READ
+  inherited = [grant for grant in await collections.grants_on(session, row.owner) if grant.mask & shown]
   return [*(GrantOut.of(grant) for grant in await collections.grants_on(session, row)), *(GrantOut.of(grant, inherited=True) for grant in inherited)]
 
 
@@ -611,11 +652,12 @@ async def delete_free_busy_link(collection_id: uuid.UUID, request: fastapi.Reque
 
 
 @router.get('/{collection_id}/export', response_class=fastapi.Response)
-async def export_collection(collection_id: uuid.UUID, session: DbSession, caller: CurrentCaller) -> fastapi.Response:
+async def export_collection(collection_id: uuid.UUID, request: fastapi.Request, session: DbSession, caller: CurrentCaller) -> fastapi.Response:
   """Download everything as one `.ics` or `.vcf` file.
 
   Args:
     collection_id: The collection.
+    request: The current request.
     session: The database session.
     caller: The caller.
 
@@ -623,16 +665,11 @@ async def export_collection(collection_id: uuid.UUID, session: DbSession, caller
     The file.
   """
   row, mask = await collection_of(session, caller, collection_id)
-  texts = list((await session.scalars(sa.select(Item.data).where(Item.collection_id == row.id).order_by(Item.name))).all())
-  if row.kind == CollectionKind.ADDRESSBOOK:
-    body, media_type, suffix = transfer.export_cards(texts), 'text/vcard', 'vcf'
-  else:
-    if not access.sees_details(caller, row, mask):
-      texts = [contentlines.serialize(retrieval.hide_details(tree)) if retrieval.is_private(tree := ical.parse_tree(text)) else text for text in texts]
-    body, media_type, suffix = transfer.export_calendar(texts, row.display_name, row.color), 'text/calendar', 'ics'
+  media_type, suffix = ('text/vcard', 'vcf') if row.kind == CollectionKind.ADDRESSBOOK else ('text/calendar', 'ics')
   name = principal_service.slugify(row.display_name)
   headers = {'Content-Disposition': f'attachment; filename="{name}.{suffix}"'}
-  return fastapi.Response(body, media_type=f'{media_type}; charset=utf-8', headers=headers)
+  body = transfer.export(app_state.database(request), row, details=access.sees_details(caller, row, mask))
+  return fastapi.responses.StreamingResponse(body, media_type=f'{media_type}; charset=utf-8', headers=headers)
 
 
 @router.post('/{collection_id}/import')
@@ -660,13 +697,14 @@ async def import_collection(collection_id: uuid.UUID, request: fastapi.Request, 
   parts = await compute.run(transfer.split, row.kind, text)
   settings = app_state.settings(request).dav
   seq = await items.lock_collection(session, row)
+  await locks.check_everything(session, row)
   usage = await quotas.usage(session, row.owner_id, settings)
-  existing = {item.uid: item for item in (await session.scalars(sa.select(Item).where(Item.collection_id == row.id))).all()}
+  existing = {line[0]: line[1] for line in (await session.execute(sa.select(Item.uid, Item.id).where(Item.collection_id == row.id))).all()}
   suffix = 'vcf' if row.kind == CollectionKind.ADDRESSBOOK else 'ics'
   details = access.sees_details(caller, row, mask)
   result = ImportResult(created=0, updated=0, failed=0, problems=[])
   for part in parts:
-    known = existing.get(part.uid)
+    known = await session.get(Item, existing[part.uid]) if part.uid in existing else None
     hidden = known is not None and not details and row.kind == CollectionKind.CALENDAR and retrieval.is_private(ical.parse_tree(known.data))
     if known is not None and (hidden or not mask & Privilege.WRITE_CONTENT):  # as with PUT: hidden details would be lost
       result.failed += 1
@@ -681,7 +719,7 @@ async def import_collection(collection_id: uuid.UUID, request: fastapi.Request, 
       if len(result.problems) < 50:
         result.problems.append(ImportProblem(uid=part.uid[:200], message=exc.message))
       continue
-    existing[part.uid] = stored
+    existing[part.uid] = stored.id
     if known is None:
       result.created += 1
     else:

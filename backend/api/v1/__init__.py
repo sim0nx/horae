@@ -7,6 +7,7 @@ from backend.api.v1 import (
   audit_log,
   auth,
   collections,
+  confirmation,
   contacts,
   events,
   groups,
@@ -22,6 +23,7 @@ from backend.api.v1 import (
 router = fastapi.APIRouter(prefix='/api/v1')
 router.include_router(auth.router)
 router.include_router(me.router)
+router.include_router(confirmation.router)
 router.include_router(oidc.router)
 router.include_router(users.router)
 router.include_router(api_keys.router)

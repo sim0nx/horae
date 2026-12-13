@@ -95,6 +95,7 @@ rules = { missing-union-attribute = "ignore", not-iterable = "ignore", invalid-a
 [tool.ty.src]
 include = [
   "backend/**/*.py",
+  "tools/**/*.py",
   "tests/**/*.py",
 ]
 
@@ -115,6 +116,7 @@ target-version = "py313"
 include = [
   "pyproject.toml",
   "backend/**/*.py",
+  "tools/**/*.py",
   "tests/**/*.py",
   "alembic/**/*.py",
 ]
@@ -157,6 +159,8 @@ per-file-ignores = { "tests/**" = [
     "D", # Missing docstring
     "INP001" # File is part of an implicit namespace
   ], "tests/{conformance,live_server}.py" = [
+    "T201", # command-line programs
+  ], "tools/**/__main__.py" = [
     "T201", # command-line programs
   ], "backend/cli.py" = [
     "T201", # the CLI prints its results

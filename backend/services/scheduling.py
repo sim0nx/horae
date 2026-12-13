@@ -148,24 +148,6 @@ async def save(
   return Saved(item, unchanged)
 
 
-async def adopt(session: AsyncSession, collection: Collection, item: Item) -> None:
-  """Make an object that was stored without scheduling (a migration) take part in it from now on; nobody gets a message.
-
-  Args:
-    session: The database session.
-    collection: Its collection.
-    item: The object.
-  """
-  address = _address(collection.owner)
-  if collection.kind != CollectionKind.CALENDAR or address is None or 'ORGANIZER' not in item.data:
-    return
-  if itip.role_of(ical.parse_tree(item.data), address) == Role.NONE:
-    return
-  if not any(other.schedule_tag is not None for other, _calendar in await _objects_of(session, collection.owner, item.uid) if other.id != item.id):
-    item.schedule_tag = new_tag()
-    await session.flush()
-
-
 async def removed(
   session: AsyncSession, collection: Collection, item: Item, *, settings: DavSettings, mask: Privilege = Privilege.ALL, send_reply: bool = True
 ) -> None:
@@ -210,9 +192,9 @@ async def delete_collection(session: AsyncSession, collection: Collection, *, se
     settings: DAV settings.
   """
   if not collections.receives_invitations(collection):  # else `collections.delete` refuses
-    query = sa.select(Item).where(Item.collection_id == collection.id, Item.schedule_tag.is_not(None))
-    for item in (await session.scalars(query)).all():
-      await removed(session, collection, item, settings=settings)
+    async for part in items.in_parts(session, Item.collection_id == collection.id, Item.schedule_tag.is_not(None)):
+      for item in part:
+        await removed(session, collection, item, settings=settings)
   await collections.delete(session, collection)
 
 

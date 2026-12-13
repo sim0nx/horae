@@ -205,6 +205,8 @@ async def apply_grant(session: DbSession, scope: Collection | DavPrincipal, body
   """
   if body.level == AccessLevel.CUSTOM:
     raise Problem(422, 'Validation failed', 'custom privileges can only be set by a DAV client')
+  if body.level == AccessLevel.FREE_BUSY and isinstance(scope, Collection) and scope.kind == CollectionKind.ADDRESSBOOK:
+    raise Problem(422, 'Validation failed', 'an address book has no busy times')
   if (body.grantee_kind == GranteeKind.PRINCIPAL) != (body.grantee_id is not None):
     raise Problem(422, 'Validation failed', 'grantee_id is needed for principals, and only for them')
   grantee = await principal_service.get(session, body.grantee_id) if body.grantee_id is not None else None

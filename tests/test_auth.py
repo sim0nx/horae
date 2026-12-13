@@ -39,6 +39,12 @@ def csrf(token: str) -> dict[str, str]:
   return {'X-CSRF-Token': token}
 
 
+async def confirm(client: httpx2.AsyncClient, token: str, password: str = STRONG_PASSWORD) -> None:
+  """Confirm with the password, which sensitive changes need."""
+  response = await client.post('/api/v1/me/confirmation/password', json={'password': password}, headers=csrf(token))
+  assert response.status_code == 204, response.text
+
+
 def browser(app: fastapi.FastAPI) -> httpx2.AsyncClient:
   return httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url=ORIGIN)
 
@@ -223,11 +229,12 @@ async def test_admin_set_password_forces_a_change(app: fastapi.FastAPI, client: 
     assert blocked.json()['restriction'] == 'password_change'
 
     headers = csrf(result['csrf_token'])
-    same = await bob_client.put('/api/v1/me/password', json={'current_password': 'Temporary-Pass-1234', 'new_password': 'Temporary-Pass-1234'}, headers=headers)
-    wrong = await bob_client.put('/api/v1/me/password', json={'current_password': 'nope', 'new_password': NEW_PASSWORD}, headers=headers)
-    weak = await bob_client.put('/api/v1/me/password', json={'current_password': 'Temporary-Pass-1234', 'new_password': 'weak'}, headers=headers)
-    changed = await bob_client.put('/api/v1/me/password', json={'current_password': 'Temporary-Pass-1234', 'new_password': NEW_PASSWORD}, headers=headers)
-    assert (same.status_code, wrong.status_code, weak.status_code, changed.status_code) == (422, 403, 422, 204)
+    unconfirmed = await bob_client.put('/api/v1/me/password', json={'new_password': NEW_PASSWORD}, headers=headers)
+    await confirm(bob_client, result['csrf_token'], 'Temporary-Pass-1234')
+    same = await bob_client.put('/api/v1/me/password', json={'new_password': 'Temporary-Pass-1234'}, headers=headers)
+    weak = await bob_client.put('/api/v1/me/password', json={'new_password': 'weak'}, headers=headers)
+    changed = await bob_client.put('/api/v1/me/password', json={'new_password': NEW_PASSWORD}, headers=headers)
+    assert (unconfirmed.status_code, same.status_code, weak.status_code, changed.status_code) == (403, 422, 422, 204)
     assert 'set-cookie' in changed.headers  # session token rotated
     assert (await bob_client.get('/api/v1/permissions')).status_code == 200
 
@@ -238,7 +245,8 @@ async def test_password_change_ends_other_sessions(app: fastapi.FastAPI, client:
     await logged_in(other_browser, 'bob@example.org')
     token = (await logged_in(client, 'bob@example.org'))['csrf_token']
 
-    response = await client.put('/api/v1/me/password', json={'current_password': STRONG_PASSWORD, 'new_password': NEW_PASSWORD}, headers=csrf(token))
+    await confirm(client, token)
+    response = await client.put('/api/v1/me/password', json={'new_password': NEW_PASSWORD}, headers=csrf(token))
 
     assert response.status_code == 204
     assert (await other_browser.get('/api/v1/auth/me')).status_code == 401
@@ -253,7 +261,8 @@ def _code(secret: str, *, offset: int = 0) -> str:
 
 
 async def enable_totp(client: httpx2.AsyncClient, token: str) -> tuple[str, list[str]]:
-  started = (await client.post('/api/v1/me/totp', json={'password': STRONG_PASSWORD}, headers=csrf(token))).json()
+  await confirm(client, token)
+  started = (await client.post('/api/v1/me/totp', headers=csrf(token))).json()
   assert started['otpauth_uri'].startswith('otpauth://totp/horae:')
   assert (await client.post('/api/v1/me/totp/confirm', json={'code': '000000'}, headers=csrf(token))).status_code == 422
   confirmed = await client.post('/api/v1/me/totp/confirm', json={'code': _code(started['secret'], offset=-1)}, headers=csrf(token))
@@ -276,7 +285,7 @@ async def test_global_mfa_enforcement_and_totp_login(app: fastapi.FastAPI, clien
     assert (await bob_client.get('/api/v1/permissions')).status_code == 200
 
     # removing the only factor while MFA is required is refused
-    removal = await bob_client.request('DELETE', '/api/v1/me/totp', json={'password': STRONG_PASSWORD}, headers=csrf(result['csrf_token']))
+    removal = await bob_client.request('DELETE', '/api/v1/me/totp', headers=csrf(result['csrf_token']))
     assert removal.status_code == 409
 
     await bob_client.post('/api/v1/auth/logout', headers=csrf(result['csrf_token']))
@@ -322,19 +331,6 @@ async def test_mfa_step_needs_csrf_and_pending_session(client: httpx2.AsyncClien
   assert no_session.status_code == 401
 
 
-@pytest.mark.parametrize('path', ['/api/v1/me/totp', '/api/v1/me/webauthn/register/options'])
-@pytest.mark.parametrize('password', [None, 'wrong password'])
-@pytest.mark.usefixtures('bob')
-async def test_adding_a_second_factor_needs_the_password(client: httpx2.AsyncClient, path: str, password: str | None) -> None:
-  # a stolen session must not be able to enrol a factor of its own
-  token = (await logged_in(client, 'bob@example.org'))['csrf_token']
-
-  response = await client.post(path, json={'password': password}, headers=csrf(token))
-
-  assert response.status_code == 403, response.text
-  assert response.json()['title'].startswith('Re-authentication')
-
-
 @pytest.mark.usefixtures('bob')
 async def test_secret_is_stored_encrypted(client: httpx2.AsyncClient, db: AsyncSession) -> None:
   token = (await logged_in(client, 'bob@example.org'))['csrf_token']
@@ -346,14 +342,12 @@ async def test_secret_is_stored_encrypted(client: httpx2.AsyncClient, db: AsyncS
 
 
 @pytest.mark.usefixtures('bob')
-async def test_recovery_code_regeneration_needs_password(client: httpx2.AsyncClient) -> None:
+async def test_recovery_code_regeneration(client: httpx2.AsyncClient) -> None:
   token = (await logged_in(client, 'bob@example.org'))['csrf_token']
   await enable_totp(client, token)
 
-  wrong = await client.post('/api/v1/me/recovery-codes', json={'password': 'nope'}, headers=csrf(token))
-  ok = await client.post('/api/v1/me/recovery-codes', json={'password': STRONG_PASSWORD}, headers=csrf(token))
+  ok = await client.post('/api/v1/me/recovery-codes', headers=csrf(token))
 
-  assert wrong.status_code == 403
   assert ok.status_code == 200
   assert len(set(ok.json()['codes'])) == 10
 
@@ -362,7 +356,8 @@ async def test_recovery_code_regeneration_needs_password(client: httpx2.AsyncCli
 
 
 async def register_key(client: httpx2.AsyncClient, token: str, authenticator: SoftAuthenticator) -> dict[str, Any]:
-  options = (await client.post('/api/v1/me/webauthn/register/options', json={'password': STRONG_PASSWORD}, headers=csrf(token))).json()
+  await confirm(client, token)
+  options = (await client.post('/api/v1/me/webauthn/register/options', headers=csrf(token))).json()
   assert options['rp']['id'] == 'testserver'
   response = await client.post(
     '/api/v1/me/webauthn/register/verify', json={'name': 'YubiKey', 'credential': authenticator.register(options)}, headers=csrf(token)
@@ -386,7 +381,10 @@ async def test_webauthn_register_and_login(client: httpx2.AsyncClient) -> None:
   assert step2.status_code == 200, step2.text
 
   new_token = step2.json()['csrf_token']
-  removal = await client.request('DELETE', f'/api/v1/me/webauthn/{key["id"]}', json={'password': STRONG_PASSWORD}, headers=csrf(new_token))
+  removal = await client.request('DELETE', f'/api/v1/me/webauthn/{key["id"]}', headers=csrf(new_token))
+  assert removal.status_code == 403  # a new session has to be confirmed again
+  await confirm(client, new_token)
+  removal = await client.request('DELETE', f'/api/v1/me/webauthn/{key["id"]}', headers=csrf(new_token))
   assert removal.status_code == 204
 
 
@@ -447,7 +445,8 @@ async def test_webauthn_not_configured(app: fastapi.FastAPI, settings: Settings,
   app.state.settings = settings.model_copy(update={'webauthn': settings.webauthn.model_copy(update={'rp_id': None})})
   token = (await logged_in(client, 'bob@example.org'))['csrf_token']
 
-  assert (await client.post('/api/v1/me/webauthn/register/options', json={'password': STRONG_PASSWORD}, headers=csrf(token))).status_code == 503
+  await confirm(client, token)
+  assert (await client.post('/api/v1/me/webauthn/register/options', headers=csrf(token))).status_code == 503
 
 
 @pytest.mark.parametrize(

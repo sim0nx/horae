@@ -4,6 +4,7 @@ import dataclasses
 import datetime as dt
 import itertools
 import re
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 
 import fastapi
@@ -210,13 +211,12 @@ async def _collections_for(ctx: Context, resource: Resource, kinds: frozenset[Co
   return [member for member in await resources.members(ctx.session, ctx.caller, resource) if member.collection is not None and member.collection.kind in kinds]
 
 
-async def _candidates(ctx: Context, target: Resource, *conditions: sa.ColumnElement[bool]) -> list[Resource]:
+async def _candidates(ctx: Context, target: Resource, *conditions: sa.ColumnElement[bool]) -> AsyncIterator[list[Resource]]:
   if target.item is not None:
-    return [target]
-  if target.kind != ResourceKind.COLLECTION or target.collection is None or ctx.depth(default='0') == '0':
-    return []
-  query = sa.select(Item).where(Item.collection_id == target.collection.id, *conditions).order_by(Item.name)
-  return [resources.object_in(target, row.name, row) for row in (await ctx.session.scalars(query)).all()]
+    yield [target]
+  elif target.kind == ResourceKind.COLLECTION and target.collection is not None and ctx.depth(default='0') != '0':
+    async for part in items.in_parts(ctx.session, Item.collection_id == target.collection.id, *conditions):
+      yield [resources.object_in(target, row.name, row) for row in part]
 
 
 async def _calendar_data(ctx: Context, resource: Resource, request: DataRequest, timezone: dt.tzinfo) -> Element:
@@ -231,12 +231,12 @@ async def _calendar_data(ctx: Context, resource: Resource, request: DataRequest,
   return element(cal('calendar-data'), text=text.replace('\r\n', '\n'))
 
 
-async def _matching(ctx: Context, candidates: list[Resource], node: CompFilter, timezone: dt.tzinfo) -> AsyncIterator[Resource]:
+async def _matching(ctx: Context, candidates: AsyncIterator[list[Resource]], node: CompFilter, timezone: dt.tzinfo) -> AsyncIterator[Resource]:
   # in parts, because most of the time goes into changing threads if every object is tested on its own
   def test(part: list[content.Content]) -> list[bool]:
     return [filters.matches_calendar(node, item.tree or ical.parse_tree(item.text), timezone) for item in part]
 
-  for part in itertools.batched(candidates, 100, strict=False):
+  async for part in candidates:
     try:
       matches = await compute.run(test, [await content.load(ctx, candidate) for candidate in part])
     except ical.TooManyInstancesError as exc:
@@ -266,7 +266,7 @@ async def calendar_query(ctx: Context, resource: Resource, root: Element) -> fas
     await ctx.require(target, Privilege.READ_CONTENT)
     timezone = _query_timezone(root, target.need_collection().timezone)
     conditions = [freebusy_service.in_range(window.start, window.end) for window in windows]
-    async for candidate in _matching(ctx, await _candidates(ctx, target, *conditions), node, timezone):
+    async for candidate in _matching(ctx, _candidates(ctx, target, *conditions), node, timezone):
       if answer.is_full(limit):
         answer.truncated(resource.url)
         return answer.document()
@@ -414,16 +414,21 @@ async def addressbook_query(ctx: Context, resource: Resource, root: Element) -> 
     limit = min(limit, number)
   build = _address_request(root)
   answer = _Answer(ctx, PropRequest.of(root))
+
+  def test(texts: list[str]) -> list[bool]:
+    return [filters.matches_card(wanted, vcard.parse_card(text), any_of=any_of) for text in texts]
+
   for target in await _collections_for(ctx, resource, frozenset({CollectionKind.ADDRESSBOOK})):
     await ctx.require(target, Privilege.READ_CONTENT)
-    for candidate in await _candidates(ctx, target):
-      text = (await content.load(ctx, candidate)).text
-      if not filters.matches_card(wanted, vcard.parse_card(text), any_of=any_of):
-        continue
-      if answer.is_full(limit):
-        answer.truncated(resource.url)
-        return answer.document()
-      await answer.add(candidate, (build(text),) if build is not None else ())
+    async for part in _candidates(ctx, target):
+      texts = [(await content.load(ctx, candidate)).text for candidate in part]
+      for candidate, text, found in zip(part, texts, await compute.run(test, texts), strict=True):
+        if not found:
+          continue
+        if answer.is_full(limit):
+          answer.truncated(resource.url)
+          return answer.document()
+        await answer.add(candidate, (build(text),) if build is not None else ())
   return answer.document()
 
 
@@ -447,6 +452,14 @@ async def addressbook_multiget(ctx: Context, resource: Resource, root: Element) 
 
 
 # --- RFC 6578 -----------------------------------------------------------------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Change:
+  # an object (id and size), or the name of a removed one
+  seq: int
+  item: tuple[uuid.UUID, int] | None = None
+  removed: str | None = None
 
 
 async def sync_collection(ctx: Context, resource: Resource, root: Element) -> fastapi.Response:
@@ -478,20 +491,21 @@ async def sync_collection(ctx: Context, resource: Resource, root: Element) -> fa
   if (number := _number(wanted)) is not None and number > 0:
     limit = min(limit, number)
 
-  changed = sa.select(Item).where(Item.collection_id == collection.id, Item.seq > since).order_by(Item.seq).limit(limit + 1)
-  rows: list[Item | Tombstone] = list((await ctx.session.scalars(changed)).all())
+  changed = sa.select(Item.id, Item.size, Item.seq).where(Item.collection_id == collection.id, Item.seq > since).order_by(Item.seq, Item.id).limit(limit + 1)
+  rows: list[_Change] = [_Change(row.seq, item=(row.id, row.size)) for row in (await ctx.session.execute(changed)).all()]
   if token:  # an initial sync has nothing to remove; later ones also name what came and went in between (RFC 6578 §3.5.2)
     query = sa.select(Tombstone).where(Tombstone.collection_id == collection.id, Tombstone.seq > since)
-    rows += (await ctx.session.scalars(query.order_by(Tombstone.seq).limit(limit + 1))).all()
+    rows += [_Change(row.seq, removed=row.name) for row in (await ctx.session.scalars(query.order_by(Tombstone.seq).limit(limit + 1))).all()]
   rows.sort(key=lambda row: row.seq)
 
   answer = _Answer(ctx, PropRequest.of(root))
   latest = collection.sync_seq
   for row in rows[:limit]:
-    if isinstance(row, Tombstone):
-      answer.nodes.append(xml.status_response(resource.url + urls.quote(row.name), 404))
-    else:
-      await answer.add(resources.object_in(resource, row.name, row))
+    if row.removed is not None:
+      answer.nodes.append(xml.status_response(resource.url + urls.quote(row.removed), 404))
+  async for part in items.by_id(ctx.session, [row.item for row in rows[:limit] if row.item is not None]):
+    for item in part:
+      await answer.add(resources.object_in(resource, item.name, item))
   if len(rows) > limit:
     latest = rows[limit - 1].seq
     answer.truncated(resource.url)
@@ -582,17 +596,17 @@ async def principal_match(ctx: Context, resource: Resource, root: Element) -> fa
   """
   ctx.own_principal_id()
   answer = _Answer(ctx, PropRequest.of(root if xml.child(root, dav('prop')) is not None else None))
-  members = await resources.members(ctx.session, ctx.caller, resource)
   wanted = xml.child(root, dav('principal-property'))
   own = {urls.principal_url(row) for row in (await ctx.session.scalars(sa.select(DavPrincipal).where(DavPrincipal.id.in_(ctx.caller.identities)))).all()}
-  for member in members:
-    if wanted is None:
-      matches = member.kind == ResourceKind.PRINCIPAL and member.url in own
-    else:
-      stats = await properties.read(ctx, member, PropRequest(tuple(xml.name_of(item) for item in wanted)))
-      matches = any(xml.text_of(link) in own for prop in stats.found for link in xml.children(prop, dav('href')))
-    if matches:
-      await answer.add(member)
+  async for part in resources.member_parts(ctx.session, ctx.caller, resource):
+    for member in part:
+      if wanted is None:
+        matches = member.kind == ResourceKind.PRINCIPAL and member.url in own
+      else:
+        stats = await properties.read(ctx, member, PropRequest(tuple(xml.name_of(item) for item in wanted)))
+        matches = any(xml.text_of(link) in own for prop in stats.found for link in xml.children(prop, dav('href')))
+      if matches:
+        await answer.add(member)
   return answer.document()
 
 

@@ -6,7 +6,6 @@
 |---|---|
 | `horae create-admin --email … --full-name …` | creates an administrator and prints a one-time password |
 | `horae master-key generate` | prints a new master key |
-| `horae import-davical …` | takes over a DAViCal installation, see [Coming from DAViCal](davical.md) |
 | `horae prune` | deletes old audit events and sync history, expired sessions and locks; run it daily (`horae-prune.timer`) |
 
 ## Backup

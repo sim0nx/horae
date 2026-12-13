@@ -12,7 +12,7 @@ from backend.auth import passwords, sessions
 from backend.auth.permissions import BuiltinRole, GlobalPermission, expand
 from backend.auth.principal import Principal
 from backend.db.base import utcnow
-from backend.db.models import Role, RolePermission, RoleSource, User, UserRole, UserStatus
+from backend.db.models import ApiKey, Role, RolePermission, RoleSource, User, UserRole, UserStatus
 from backend.services import principals
 from backend.settings import DavSettings
 
@@ -419,7 +419,9 @@ async def set_status(session: AsyncSession, actor: Principal, user: User, status
   return user
 
 
-async def admin_set_password(session: AsyncSession, actor: Principal, user: User, password: str, *, must_change: bool = True) -> User:
+async def admin_set_password(
+  session: AsyncSession, actor: Principal, user: User, password: str, *, must_change: bool = True, revoke_api_keys: bool = False
+) -> User:
   """Set a user's password: by default a one-time password that must be changed at the next login.
 
   Args:
@@ -428,6 +430,7 @@ async def admin_set_password(session: AsyncSession, actor: Principal, user: User
     user: The user.
     password: The new password.
     must_change: The user must choose a new password at the next login.
+    revoke_api_keys: Also revoke all app passwords: the devices of the user have to be set up again.
 
   Returns:
     The user.
@@ -435,6 +438,8 @@ async def admin_set_password(session: AsyncSession, actor: Principal, user: User
   ensure_can_manage(actor, user)
   await _set_password(user, password, must_change=must_change)
   await sessions.revoke_all(session, user.id)
+  if revoke_api_keys:
+    await session.execute(sa.update(ApiKey).where(ApiKey.owner_user_id == user.id, ApiKey.revoked_at.is_(None)).values(revoked_at=utcnow()))
   await session.flush()
   return user
 

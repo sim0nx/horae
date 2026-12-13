@@ -56,10 +56,12 @@ class OidcPurpose(enum.StrEnum):
   Attributes:
     LOGIN: Log in (or create the account).
     LINK: Connect the provider account to the logged-in user.
+    CONFIRM: Sign in again to confirm a sensitive change.
   """
 
   LOGIN = 'login'
   LINK = 'link'
+  CONFIRM = 'confirm'
 
 
 class OidcLoginState(Base):
@@ -69,8 +71,9 @@ class OidcLoginState(Base):
     state_hash: SHA-256 of the `state` value (the raw value only travels in the URL and a cookie).
     nonce: Expected ID token nonce.
     code_verifier: PKCE verifier.
-    purpose: Login or link.
-    user_id: The user to link to (link only).
+    purpose: Login, link or confirm.
+    user_id: The user to link to or who confirms.
+    session_id: The browser session to confirm. The provider's redirect comes without the session cookie (SameSite=Strict).
     expires_at: End of validity.
   """
 
@@ -81,6 +84,7 @@ class OidcLoginState(Base):
   code_verifier: orm.Mapped[str] = orm.mapped_column(sa.String(128))
   purpose: orm.Mapped[OidcPurpose] = orm.mapped_column(enum_column(OidcPurpose, 'oidc_purpose'))
   user_id: orm.Mapped[uuid.UUID | None] = orm.mapped_column(sa.ForeignKey('user.id', ondelete='CASCADE'))
+  session_id: orm.Mapped[uuid.UUID | None] = orm.mapped_column(sa.ForeignKey('user_session.id', ondelete='CASCADE'))
   expires_at: orm.Mapped[dt.datetime]
 
 

@@ -7,7 +7,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.dav.privileges import READ_ONLY, Privilege
-from backend.db.models import Collection, DavPrincipal, Grant, GranteeKind, GroupMember
+from backend.db.models import Collection, CollectionKind, DavPrincipal, Grant, GranteeKind, GroupMember
 
 
 @dataclasses.dataclass(slots=True)
@@ -125,6 +125,9 @@ async def privileges_on(session: AsyncSession, caller: Caller, collection: Colle
   if mask != Privilege.ALL:
     direct = await session.scalars(sa.select(Grant.privileges).where(Grant.collection_id == collection.id, _applies(caller)))
     mask |= caller.limited(_union(list(direct.all())))
+  if collection.kind == CollectionKind.ADDRESSBOOK and not mask & Privilege.READ_CONTENT:
+    # an address book has no busy times: "everything, but only free or busy" does not include it
+    mask &= ~(Privilege.READ_FREE_BUSY | Privilege.QUERY_FREEBUSY)
   caller.cache[collection.id] = mask
   return mask
 

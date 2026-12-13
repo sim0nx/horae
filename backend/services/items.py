@@ -8,6 +8,8 @@ checks (ETag, UID conflict) see the final state.
 import datetime as dt
 import hashlib
 import uuid
+from collections.abc import AsyncIterator, Sequence
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,6 +25,8 @@ from backend.settings import DavSettings
 
 MAX_ITEM_NAME_LENGTH = 255
 MAX_MESSAGES = 1000
+PART_OBJECTS = 100
+PART_BYTES = 8 * 1024 * 1024
 
 
 def etag_of(data: str) -> str:
@@ -71,6 +75,44 @@ async def find(session: AsyncSession, collection: Collection, name: str) -> Item
   """
   query = sa.select(Item).where(Item.collection_id == collection.id, Item.name == name)
   return await session.scalar(query.execution_options(populate_existing=True))
+
+
+async def in_parts(session: AsyncSession, *conditions: sa.ColumnElement[bool], order: sa.ColumnElement[Any] | None = None) -> AsyncIterator[list[Item]]:
+  """Load objects bit by bit: a collection may hold more than fits into memory, several times over.
+
+  Args:
+    session: The database session.
+    *conditions: Which objects.
+    order: Their order; None = by name.
+
+  Yields:
+    Some of the objects; they are forgotten as soon as the caller does not hold them any more.
+  """
+  query = sa.select(Item.id, Item.size).where(*conditions).order_by(order if order is not None else Item.name, Item.id)
+  async for part in by_id(session, [(row[0], row[1]) for row in (await session.execute(query)).all()]):
+    yield part
+
+
+async def by_id(session: AsyncSession, wanted: Sequence[tuple[uuid.UUID, int]]) -> AsyncIterator[list[Item]]:
+  """Load certain objects bit by bit.
+
+  Args:
+    session: The database session.
+    wanted: Their ids and sizes, in the wanted order.
+
+  Yields:
+    Some of the objects, in that order; those deleted meanwhile are missing.
+  """
+  position = 0
+  while position < len(wanted):
+    part: list[uuid.UUID] = []
+    size = 0
+    while position < len(wanted) and len(part) < PART_OBJECTS and (not part or size + wanted[position][1] <= PART_BYTES):
+      part.append(wanted[position][0])
+      size += wanted[position][1]
+      position += 1
+    found = {item.id: item for item in (await session.scalars(sa.select(Item).where(Item.id.in_(part)))).all()}
+    yield [found.pop(item_id) for item_id in part if item_id in found]
 
 
 def member_name(name: str) -> str:

@@ -51,6 +51,7 @@ class UserSession(UUIDPrimaryKeyMixin, Base):
     ip: Client address at login.
     user_agent: Browser at login.
     revoked_at: When the session was ended.
+    confirmed_at: When the user last proved to be at the browser (see `backend.auth.confirmation`).
   """
 
   __tablename__ = 'user_session'
@@ -67,6 +68,7 @@ class UserSession(UUIDPrimaryKeyMixin, Base):
   ip: orm.Mapped[str | None] = orm.mapped_column(sa.String(45))
   user_agent: orm.Mapped[str | None] = orm.mapped_column(sa.String(300))
   revoked_at: orm.Mapped[dt.datetime | None]
+  confirmed_at: orm.Mapped[dt.datetime | None]
 
 
 class LoginThrottle(Base):

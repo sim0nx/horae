@@ -30,7 +30,7 @@ jobs:
       - name: ruff format
         run: uv run ruff format --check
       - name: pydoclint
-        run: uv run pydoclint backend
+        run: uv run pydoclint backend tools
       - name: ty
         run: uv run ty check
       - name: uv.lock up to date

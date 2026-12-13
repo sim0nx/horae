@@ -11,8 +11,8 @@ import sqlalchemy.exc
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
 from backend.dav.privileges import Privilege
-from backend.davical.access import privileges_of
 from backend.db.engine import async_url
+from tools.davical_import.access import privileges_of
 
 MINIMUM_REVISION = (1, 2, 11)
 

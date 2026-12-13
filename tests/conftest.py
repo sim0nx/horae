@@ -6,6 +6,7 @@ otherwise they are skipped. CI provides one.
 
 import os
 import pathlib
+import sys
 from collections.abc import AsyncIterator, Generator, Iterator
 
 import fastapi
@@ -16,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from alembic import command
 from backend.app import create_app
+from backend.auth.confirmation import require_confirmation
 from backend.auth.permissions import BuiltinRole
 from backend.auth.principal import Principal, get_principal
 from backend.db.engine import Database
@@ -90,6 +92,20 @@ def _no_config_file_variable(monkeypatch: pytest.MonkeyPatch) -> None:
   monkeypatch.delenv('HORAE_CONFIG_FILE', raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _never_the_real_installation(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> None:
+  """Code under test that loads the process settings gets an error, not the config.yaml and database of the developer."""
+  if request.module.__name__.endswith('test_settings'):
+    return
+
+  def refuse() -> None:
+    raise AssertionError('this test would have used the real configuration; replace get_settings where the code looks it up')
+
+  for name, module in list(sys.modules.items()):
+    if name.startswith(('backend', 'tools')) and hasattr(module, 'get_settings'):
+      monkeypatch.setattr(module, 'get_settings', refuse)
+
+
 @pytest.fixture
 def app(settings: Settings) -> fastapi.FastAPI:
   migrate(settings.database.url)
@@ -149,9 +165,11 @@ def act_as(app: fastapi.FastAPI, user: User | None) -> None:
   """Make requests run as `user` without logging in (for endpoint tests that are not about authentication); None = anonymous."""
   if user is None:
     app.dependency_overrides.pop(get_principal, None)
+    app.dependency_overrides.pop(require_confirmation, None)
     return
   principal = Principal.for_user(user.id, user.email, user.global_permissions)
   app.dependency_overrides[get_principal] = lambda: principal
+  app.dependency_overrides[require_confirmation] = lambda: principal
 
 
 @pytest.fixture

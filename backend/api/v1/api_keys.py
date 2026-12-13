@@ -10,6 +10,7 @@ import sqlalchemy as sa
 
 from backend.api import state as app_state
 from backend.api.v1.schemas import Description, Identifier, RoleRef, Strict
+from backend.auth.confirmation import ConfirmedUser
 from backend.auth.permissions import GlobalPermission, expand
 from backend.auth.principal import CurrentPrincipal, Principal, require, require_session
 from backend.db.engine import DbSession
@@ -234,7 +235,7 @@ async def my_keys(session: DbSession, principal: SessionUser) -> list[KeyOut]:
 
 
 @router.post('/me/api-keys', status_code=201)
-async def create_my_key(body: KeyCreate, request: fastapi.Request, session: DbSession, principal: SessionUser) -> KeyCreated:
+async def create_my_key(body: KeyCreate, request: fastapi.Request, session: DbSession, principal: ConfirmedUser) -> KeyCreated:
   """Create an own API key; the token is shown once.
 
   Args:
@@ -402,9 +403,9 @@ async def service_account_keys(account_id: uuid.UUID, session: DbSession, _actor
 
 @router.post('/service-accounts/{account_id}/api-keys', status_code=201)
 async def create_service_account_key(
-  account_id: uuid.UUID, body: ServiceKeyCreate, request: fastapi.Request, session: DbSession, actor: UserManager
+  *, account_id: uuid.UUID, body: ServiceKeyCreate, request: fastapi.Request, session: DbSession, actor: UserManager, _confirmed: ConfirmedUser
 ) -> KeyCreated:
-  """Create a key for a service account (browser session only); the token is shown once.
+  """Create a key for a service account (browser session only, needs a confirmation); the token is shown once.
 
   Args:
     account_id: The service account.
@@ -412,11 +413,11 @@ async def create_service_account_key(
     request: The current request.
     session: The database session.
     actor: A user manager.
+    _confirmed: The same, confirmed a moment ago.
 
   Returns:
     The key with its token.
   """
-  require_session(actor)
   account = await key_service.get_service_account(session, account_id)
   key_service.ensure_can_manage_account(actor, account)  # a key carries the account's permissions
   row, token = await key_service.create_for_service_account(

@@ -248,3 +248,46 @@ async def test_withdrawing_access_for_everybody_still_lets_them_invite(client: h
   assert (await client.delete(f'{url}/{shared["id"]}')).status_code == 204
 
   assert [row['privileges'] for row in (await client.get(url)).json()] == [['schedule-deliver']]
+
+
+async def test_free_busy_does_not_include_address_books(app: fastapi.FastAPI, client: httpx2.AsyncClient, ann: User, ben: User) -> None:
+  me = (await client.get('/api/v1/principals/me')).json()
+  everything = {'grantee_id': await principal_id(client, 'ben'), 'level': 'free-busy'}
+  assert (await client.put(f'/api/v1/principals/{me["id"]}/grants', json=everything)).status_code == 200
+  book = next(row['id'] for row in (await client.get(API)).json() if row['kind'] == 'addressbook')
+  assert (await client.put(f'{API}/{book}/grants', json=everything)).status_code == 422
+  assert [row['level'] for row in (await client.get(f'{API}/{book}/grants')).json()] == []
+
+  act_as(app, ben)
+  shared = [(row['kind'], row['access']) for row in (await client.get(API)).json() if not row['is_owner']]
+  assert shared == [('calendar', 'free-busy')]
+  assert (await client.get(f'{API}/{book}')).status_code == 404
+
+  # reading everything still includes it
+  act_as(app, ann)
+  assert (await client.put(f'/api/v1/principals/{me["id"]}/grants', json=everything | {'level': 'read'})).status_code == 200
+  act_as(app, ben)
+  assert {row['kind'] for row in (await client.get(API)).json() if not row['is_owner']} == {'calendar', 'addressbook'}
+
+
+async def test_the_list_of_all_collections_is_filtered_and_sorted(app: fastapi.FastAPI, client: httpx2.AsyncClient, db: AsyncSession, ann: User) -> None:
+  act_as(app, ann)
+  mine = await calendar_of(client)
+  assert (await client.post(f'{API}/{mine}/import', content=event('a'))).json()['created'] == 1
+  act_as(app, await make_user(db, 'zoe@example.org', BuiltinRole.ADMIN))
+
+  async def rows(**query: str) -> list[dict[str, Any]]:
+    answer = await client.get(f'{API}/all', params=query)
+    assert answer.status_code == 200, answer.text
+    return [dict(row) for row in answer.json()['items']]
+
+  assert {row['kind'] for row in await rows(kind='addressbook')} == {'addressbook'}
+  assert [row['kind'] for row in await rows(sort='kind', descending='true')] == ['addressbook', 'addressbook', 'calendar', 'calendar']
+  assert [row['items'] for row in await rows(sort='items', descending='true')] == [1, 0, 0, 0]
+  assert (await rows(sort='items'))[-1]['id'] == mine
+  assert [row['owner']['name'] for row in await rows(sort='owner', descending='true')] == ['zoe', 'zoe', 'ann', 'ann']
+  changed = [row['updated_at'] for row in await rows(sort='updated_at')]
+  assert changed == sorted(changed)
+  names = [row['display_name'] for row in await rows(sort='display_name')]
+  assert names == sorted(names)
+  assert (await client.get(f'{API}/all', params={'sort': 'password'})).status_code == 422

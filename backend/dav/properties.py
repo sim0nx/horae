@@ -647,7 +647,7 @@ def _dead_scope(resource: Resource) -> sa.ColumnElement[bool] | None:
 
 async def _dead_properties(ctx: Context, resource: Resource) -> dict[str, DeadProperty]:
   scope = _dead_scope(resource)
-  if scope is None:
+  if scope is None or (await content.load(ctx, resource)).reduced:  # they may tell what a private entry is about
     return {}
   return {row.name: row for row in (await ctx.session.scalars(sa.select(DeadProperty).where(scope))).all()}
 
@@ -761,6 +761,8 @@ async def _change_dead(ctx: Context, resource: Resource, name: str, value: Eleme
   scope = _dead_scope(resource)
   if scope is None:
     raise DavError(403, 'this resource does not store properties')
+  if (await content.load(ctx, resource)).reduced:
+    raise DavError(403, 'this entry is private')
   if resource.binding is not None and resource.item is None:
     # the right to change the own home is enough to get here; these properties belong to the collection of the owner
     await ctx.require(resource, Privilege.WRITE_PROPERTIES)

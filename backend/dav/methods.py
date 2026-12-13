@@ -10,7 +10,9 @@ import urllib.parse
 import uuid
 
 import fastapi
+import fastapi.responses
 
+from backend.api import state as app_state
 from backend.dav import content, properties, resources, scheduling_post, xml
 from backend.dav.context import Context, document, quoted
 from backend.dav.errors import DavError, calendar_condition, card_condition
@@ -22,7 +24,7 @@ from backend.db.base import utcnow
 from backend.db.models import Collection, CollectionKind, Item
 from backend.ical import calendar as ical
 from backend.ical import freebusy, times
-from backend.services import collections, compute, groups, items, quotas, scheduling, transfer
+from backend.services import access, collections, compute, groups, items, quotas, scheduling, transfer
 from backend.services import freebusy as freebusy_service
 
 DAV_CLASSES = '1, 2, 3, access-control, extended-mkcol, bind, calendar-access, calendar-schedule, calendar-auto-schedule, addressbook'
@@ -133,17 +135,16 @@ async def collection_file(ctx: Context, resource: Resource) -> fastapi.Response:
     return await busy_file(ctx, [collection])
   await ctx.require(resource, Privilege.READ_CONTENT)
   headers = {'Cache-Control': 'private, no-cache', 'Last-Modified': properties.http_date(collection.updated_at)}
-  texts = [(await content.load(ctx, member)).text for member in await resources.members(ctx.session, ctx.caller, resource)]
-  if collection.kind == CollectionKind.ADDRESSBOOK:
-    body, kind, suffix = transfer.export_cards(texts), 'text/vcard', 'vcf'
-  else:
-    body, kind, suffix = transfer.export_calendar(texts, collection.display_name, collection.color), 'text/calendar', 'ics'
-  etag = quoted(items.etag_of(body))  # of what this caller sees, which depends on private events
+  kind, suffix = ('text/vcard', 'vcf') if collection.kind == CollectionKind.ADDRESSBOOK else ('text/calendar', 'ics')
+  details = access.sees_details(ctx.caller, collection, mask)
+  # what this caller sees depends on private events
+  etag = quoted(items.etag_of(f'{items.sync_token(collection)} {details} {collection.display_name} {collection.color}'))
   headers['ETag'] = etag
   if etag in (ctx.header('if-none-match') or ''):
     return fastapi.Response(status_code=304, headers=headers)
   headers['Content-Disposition'] = f"attachment; filename*=UTF-8''{urllib.parse.quote(collection.name)}.{suffix}"
-  return fastapi.Response(body, media_type=f'{kind}; charset=utf-8', headers=headers)
+  body = transfer.export(app_state.database(ctx.request), collection, details=details) if ctx.request.method != 'HEAD' else transfer.nothing()
+  return fastapi.responses.StreamingResponse(body, media_type=f'{kind}; charset=utf-8', headers=headers)
 
 
 async def busy_file(ctx: Context, calendars: list[Collection]) -> fastapi.Response:
@@ -358,12 +359,16 @@ async def propfind(ctx: Context) -> fastapi.Response:
     depth = '0'  # free/busy access reveals the calendar itself, but not what is in it
   if depth == 'infinity':
     raise DavError(403, 'use Depth: 0 or 1', dav('propfind-finite-depth'))
-  found = [resource]
-  if depth == '1':
-    found += await resources.members(ctx.session, ctx.caller, resource)
   minimal = ctx.prefers('return', 'minimal')
   without_root = ctx.prefers('depth-noroot') and depth == '1'  # RFC 8144 §4
-  nodes = [xml.response(member.url, await properties.read(ctx, member, request), minimal=minimal) for member in (found[1:] if without_root else found)]
+
+  async def described(member: Resource) -> Element:
+    return xml.response(member.url, await properties.read(ctx, member, request), minimal=minimal)
+
+  nodes = [] if without_root else [await described(resource)]
+  if depth == '1':
+    async for part in resources.member_parts(ctx.session, ctx.caller, resource):
+      nodes += [await described(member) for member in part]
   return document(xml.multistatus(nodes), headers={'Preference-Applied': 'return=minimal'} if minimal else None)
 
 

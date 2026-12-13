@@ -17,8 +17,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.auth.permissions import BuiltinRole
 from backend.dav.errors import DavError
 from backend.dav.privileges import Privilege
-from backend.davical.access import Rules, on_content, translate
-from backend.davical.source import DavicalDatabase, Kind, Source, SourceCollection, SourceItem, SourcePrincipal
 from backend.db.models import (
   BookingPolicy,
   Collection,
@@ -33,10 +31,12 @@ from backend.db.models import (
   UserStatus,
 )
 from backend.ical import calendar as ical
-from backend.ical import times
+from backend.ical import itip, times
 from backend.services import audit, collections, groups, items, principals, scheduling, transfer, users
 from backend.services.principals import DEFAULT_COMPONENTS, free_name, slugify
 from backend.settings import DavSettings
+from tools.davical_import.access import Rules, on_content, translate
+from tools.davical_import.source import DavicalDatabase, Kind, Source, SourceCollection, SourceItem, SourcePrincipal
 
 _COLOR = 'http://apple.com/ns/ical/:calendar-color'
 _ORDER = 'http://apple.com/ns/ical/:calendar-order'
@@ -144,7 +144,7 @@ class Conversion:
     await self._bindings()
     self._left_out()
     self._write_passwords()
-    audit.record(self.session, 'davical.import', actor_label='horae import-davical', details=dict(self.report.counts))
+    audit.record(self.session, 'davical.import', actor_label='davical import', details=dict(self.report.counts))
     await self.session.flush()
     return self.report
 
@@ -371,7 +371,7 @@ class Conversion:
     try:
       async with self.session.begin_nested():
         item = await items.store(self.session, row, name, data, seq=seq, settings=self.settings, existing=None)
-        await scheduling.adopt(self.session, row, item)
+        await self._adopt(row, item)
         item.updated_at = entry.modified or item.updated_at
     except DavError as exc:
       return exc.message
@@ -387,6 +387,19 @@ class Conversion:
     target = self.options.rejected / f'{self._rejected:05}-{slugify(entry.path)[-80:]}'
     with _private_file(target) as output:
       output.write(entry.data)
+
+  async def _adopt(self, calendar: Collection, item: Item) -> None:
+    # meetings take part in scheduling from now on; nobody gets a message
+    owner = calendar.owner
+    if calendar.kind != CollectionKind.CALENDAR or owner.email is None or 'ORGANIZER' not in item.data:
+      return
+    if itip.role_of(ical.parse_tree(item.data), f'mailto:{owner.email}') == itip.Role.NONE:
+      return
+    others = sa.select(Item.id).join(Collection, Collection.id == Item.collection_id)
+    others = others.where(Collection.owner_id == owner.id, Collection.kind == CollectionKind.CALENDAR, Item.uid == item.uid, Item.id != item.id)
+    if await self.session.scalar(others.where(Item.schedule_tag.is_not(None)).limit(1)) is None:
+      item.schedule_tag = scheduling.new_tag()
+      await self.session.flush()
 
   async def _defaults(self) -> None:
     by_path = {source.path: self._collections[source.id] for source in self.source.collections.values() if source.id in self._collections}

@@ -378,7 +378,7 @@ async def list_events(
     status, visibility = source.value('STATUS').strip().lower(), source.value('CLASS').strip().lower()
     result.append(
       OccurrenceOut(
-        item_id=row.item.id,
+        item_id=row.item_id,
         collection_id=row.collection.id,
         key=row.key,
         summary=source.value('SUMMARY'),

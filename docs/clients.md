@@ -1,6 +1,6 @@
 # Clients
 
-The web interface shows these steps with your own addresses under **Connect devices**.
+The web interface shows these steps with your own addresses under **Connect devices** (in your profile).
 
 Every application needs three things:
 

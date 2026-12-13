@@ -5,7 +5,6 @@ import re
 import uuid
 
 import fastapi
-import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.dav import resources, xml
@@ -13,9 +12,9 @@ from backend.dav.errors import DavError, need_privileges
 from backend.dav.privileges import PRIVILEGE_TREE, Privilege
 from backend.dav.resources import Resource, ResourceKind
 from backend.dav.xml import Element, dav
-from backend.db.base import utcnow
 from backend.db.models import Item, Lock
 from backend.services import items
+from backend.services import locks as locks_service
 from backend.services.access import Caller
 from backend.settings import Settings
 
@@ -202,11 +201,7 @@ class Context:
     """
     if resource.collection is None:
       return []
-    scope = [Lock.item_name.is_(None)]
-    if resource.kind == ResourceKind.ITEM:
-      scope = [Lock.item_name == resource.name, sa.and_(Lock.item_name.is_(None), Lock.infinite.is_(True))]
-    query = sa.select(Lock).where(Lock.collection_id == resource.collection.id, Lock.expires_at > utcnow(), sa.or_(*scope))
-    return list((await self.session.scalars(query)).all())
+    return await locks_service.covering(self.session, resource.collection, resource.name if resource.kind == ResourceKind.ITEM else None)
 
   def _if_header(self) -> str | None:
     value = self.header('if')

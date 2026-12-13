@@ -1,15 +1,20 @@
 """Whole calendars and address books as files: merging objects for an export, splitting a file for an import."""
 
 import dataclasses
+import logging
 import uuid
-from collections.abc import Iterable
+from collections.abc import AsyncIterator, Iterable
 
 from backend.dav.errors import DavError
-from backend.db.models import CollectionKind
+from backend.db.engine import Database
+from backend.db.models import Collection, CollectionKind, Item
 from backend.ical import calendar as ical
-from backend.ical import contentlines, times, vcard
+from backend.ical import contentlines, retrieval, times, vcard
 from backend.ical.contentlines import Component, ContentLineError, Prop
 from backend.ical.freebusy import PRODID
+from backend.services import compute, items
+
+logger = logging.getLogger(__name__)
 
 MAX_OBJECTS = 50_000
 MAX_EXPANDED_BYTES = 256 * 1024 * 1024
@@ -28,41 +33,65 @@ class Part:
   data: str
 
 
-def export_calendar(texts: Iterable[str], name: str, color: str | None = None) -> str:
-  """Merge calendar objects into one iCalendar stream.
+async def nothing() -> AsyncIterator[str]:
+  """The body of an answer to HEAD.
+
+  Yields:
+    Nothing.
+  """
+  for text in ():
+    yield text
+
+
+async def export(database: Database, collection: Collection, *, details: bool) -> AsyncIterator[str]:
+  """A collection as one file, written while it is sent; the caller has checked the access.
 
   Args:
-    texts: The objects.
-    name: Display name of the calendar.
-    color: Its colour.
+    database: The database: the session of the request ends before the file is sent.
+    collection: The collection.
+    details: The reader sees the details of private entries.
 
-  Returns:
-    The stream, with every timezone once.
+  Yields:
+    Parts of an iCalendar stream with every timezone once, or of a vCard file.
   """
-  header = [Prop('VERSION', '2.0'), Prop('PRODID', PRODID), Prop('X-WR-CALNAME', contentlines.escape(name))]
-  if color is not None:
-    header.append(Prop('X-APPLE-CALENDAR-COLOR', color))
-  timezones: dict[str, Component] = {}
-  components: list[Component] = []
+  mine = Item.collection_id == collection.id
+  async with database.session() as session:
+    if collection.kind == CollectionKind.ADDRESSBOOK:
+      async for part in items.in_parts(session, mine):
+        yield ''.join(item.data if item.data.endswith('\n') else f'{item.data}\r\n' for item in part)
+      return
+    header = [Prop('VERSION', '2.0'), Prop('PRODID', PRODID), Prop('X-WR-CALNAME', contentlines.escape(collection.display_name))]
+    if collection.color is not None:
+      header.append(Prop('X-APPLE-CALENDAR-COLOR', collection.color))
+    start, end, _ = contentlines.serialize(Component('VCALENDAR', header)).partition('END:VCALENDAR')
+    yield start
+    known: set[str] = set()
+    for timezones in (True, False):  # programs expect the timezones before the entries that use them
+      async for part in items.in_parts(session, mine):
+        yield await compute.run(_exported, [item.data for item in part], known, timezones=timezones, details=details)
+    yield f'{end}\r\n'
+
+
+def _exported(texts: list[str], known: set[str], *, timezones: bool, details: bool) -> str:
+  # the timezones that were not written yet, or the entries
+  found: list[Component] = []
   for text in texts:
-    for component in ical.parse_tree(text).children:
-      if component.name == 'VTIMEZONE':
-        timezones.setdefault(component.value('TZID'), component)
-      else:
-        components.append(component)
-  return contentlines.serialize(Component('VCALENDAR', header, [*timezones.values(), *components]))
-
-
-def export_cards(texts: Iterable[str]) -> str:
-  """Concatenate vCards.
-
-  Args:
-    texts: The cards.
-
-  Returns:
-    The file.
-  """
-  return ''.join(text if text.endswith('\n') else f'{text}\r\n' for text in texts)
+    try:
+      tree = ical.parse_tree(text)
+    except ical.InvalidCalendarError:
+      logger.exception('cannot export a stored object')
+      continue
+    if not timezones and not details and retrieval.is_private(tree):
+      tree = retrieval.hide_details(tree)
+    for component in tree.children:
+      if (component.name == 'VTIMEZONE') != timezones:
+        continue
+      if timezones:
+        if component.value('TZID') in known:
+          continue
+        known.add(component.value('TZID'))
+      found.append(component)
+  return ''.join(contentlines.serialize(component) for component in found)
 
 
 def _used_timezones(components: Iterable[Component]) -> list[str]:

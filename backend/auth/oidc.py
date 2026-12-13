@@ -91,6 +91,7 @@ class OidcClaims(pydantic.BaseModel):
     email_verified: Whether the provider verified the address.
     name: Display name, if given.
     groups: Values of the roles claim.
+    auth_time: When the person signed in at the provider (Unix time), if stated.
   """
 
   issuer: str
@@ -99,6 +100,7 @@ class OidcClaims(pydantic.BaseModel):
   email_verified: bool
   name: str | None
   groups: list[str]
+  auth_time: int | None = None
 
 
 class AuthorizationRequest(pydantic.BaseModel):
@@ -214,8 +216,12 @@ class OidcClient:
 
   # --- flow ----------------------------------------------------------------------------------------------------------
 
-  async def authorization_request(self) -> AuthorizationRequest:
+  async def authorization_request(self, *, sign_in_again: bool = False) -> AuthorizationRequest:
     """Build the redirect to the provider (authorization code flow, PKCE S256, state, nonce).
+
+    Args:
+      sign_in_again: The person has to sign in even if the provider still knows them (OpenID Connect Core §3.1.2.1). The
+        provider must then state the time in `auth_time`, which the caller checks.
 
     Returns:
       The URL and the values to keep for the callback.
@@ -237,6 +243,8 @@ class OidcClient:
       'code_challenge': create_s256_code_challenge(verifier),
       'code_challenge_method': 'S256',
     }
+    if sign_in_again:
+      query |= {'prompt': 'login', 'max_age': '0'}
     endpoint = str(metadata.authorization_endpoint)
     separator = '&' if urllib.parse.urlsplit(endpoint).query else '?'
     return AuthorizationRequest(url=endpoint + separator + urllib.parse.urlencode(query), state=state, nonce=nonce, code_verifier=verifier)
@@ -324,6 +332,7 @@ class OidcClient:
       groups = []
     email = claims.get('email')
     verified = claims.get('email_verified')
+    auth_time = claims.get('auth_time')
     return OidcClaims(
       issuer=issuer,
       subject=str(claims['sub']),
@@ -331,4 +340,5 @@ class OidcClient:
       email_verified=verified is True or verified == 'true',
       name=str(claims['name'])[:200] if claims.get('name') else None,
       groups=groups[:MAX_GROUPS],
+      auth_time=int(auth_time) if isinstance(auth_time, int | float) else None,
     )

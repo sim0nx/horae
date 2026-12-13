@@ -15,13 +15,14 @@ import sqlalchemy as sa
 from backend.api import state as app_state
 from backend.api.problems import Problem
 from backend.api.v1.schemas import Strict
-from backend.auth import sessions
-from backend.auth.oidc import OidcClient, OidcError, hash_state
+from backend.auth import confirmation, sessions
+from backend.auth.confirmation import ConfirmationMethod, ConfirmedPrincipal
+from backend.auth.oidc import CLOCK_LEEWAY_SECONDS, OidcClaims, OidcClient, OidcError, hash_state
 from backend.auth.permissions import GlobalPermission
 from backend.auth.principal import Principal, SessionPrincipal, require
 from backend.db.base import utcnow
 from backend.db.engine import DbSession
-from backend.db.models import AuthMethod, OidcIdentity, OidcLoginState, OidcPurpose, OidcRoleMapping, SessionState, User
+from backend.db.models import AuthMethod, OidcIdentity, OidcLoginState, OidcPurpose, OidcRoleMapping, SessionState, User, UserSession
 from backend.services import oidc_accounts
 from backend.services import users as user_service
 from backend.settings import Settings
@@ -141,8 +142,10 @@ def _state_cookie(settings: Settings) -> str:
   return '__Host-horae_oidc' if settings.session.cookie_secure else 'horae_oidc'
 
 
-async def _begin(request: fastapi.Request, session: DbSession, purpose: OidcPurpose, user_id: uuid.UUID | None) -> tuple[str, str]:
-  authorization = await _client(request).authorization_request()
+async def _begin(
+  request: fastapi.Request, session: DbSession, purpose: OidcPurpose, user_id: uuid.UUID | None, session_id: uuid.UUID | None = None
+) -> tuple[str, str]:
+  authorization = await _client(request).authorization_request(sign_in_again=purpose == OidcPurpose.CONFIRM)
   await session.execute(sa.delete(OidcLoginState).where(OidcLoginState.expires_at < utcnow()))
   session.add(
     OidcLoginState(
@@ -151,6 +154,7 @@ async def _begin(request: fastapi.Request, session: DbSession, purpose: OidcPurp
       code_verifier=authorization.code_verifier,
       purpose=purpose,
       user_id=user_id,
+      session_id=session_id,
       expires_at=utcnow() + STATE_LIFETIME,
     )
   )
@@ -265,10 +269,13 @@ async def oidc_callback(
 
   try:
     claims = await client.exchange_code(code, code_verifier=pending.code_verifier, nonce=pending.nonce)
-    if link_target is not None:
-      await oidc_accounts.link_identity(session, link_target, claims)
+    if pending.purpose != OidcPurpose.LOGIN:  # the user is signed in already
+      if link_target is not None:
+        await oidc_accounts.link_identity(session, link_target, claims)
+      else:
+        await _confirm(session, pending, claims)
       await session.commit()
-      response = _redirect(settings.oidc.success_redirect, linked='1')
+      response = _redirect(settings.oidc.success_redirect, **({'linked': '1'} if link_target is not None else {'confirmed': '1'}))
       _clear_state_cookie(response, settings)
       return response
     user = await oidc_accounts.resolve_login(session, claims, settings.oidc, settings.dav)
@@ -289,8 +296,48 @@ async def oidc_callback(
   return response
 
 
+async def _confirm(session: DbSession, pending: OidcLoginState, claims: OidcClaims) -> None:
+  # the provider's word that the person signed in just now, not that it still remembers them
+  started = pending.expires_at - STATE_LIFETIME
+  if not await oidc_accounts.belongs_to(session, claims, pending.user_id):
+    raise OidcError('other_account', 'signed in at the provider with an account that is not linked to this user')
+  if claims.auth_time is None or claims.auth_time < started.timestamp() - CLOCK_LEEWAY_SECONDS:
+    raise OidcError('not_fresh', f'the provider did not ask to sign in again (auth_time {claims.auth_time})')
+  user_session = await session.get(UserSession, pending.session_id) if pending.session_id is not None else None
+  if user_session is None or user_session.user_id != pending.user_id or user_session.revoked_at is not None or user_session.expires_at <= utcnow():
+    raise OidcError('invalid_state', 'the session to confirm has ended')
+  user_session.confirmed_at = utcnow()
+
+
+@router.post('/me/confirmation/oidc')
+async def start_confirmation(request: fastapi.Request, session: DbSession, principal: SessionPrincipal, response: fastapi.Response) -> LinkStart:
+  """Confirm a sensitive change by signing in at the provider again; navigate the browser to the returned URL.
+
+  Args:
+    request: The current request.
+    session: The database session.
+    principal: The caller.
+    response: Receives the state cookie.
+
+  Returns:
+    The provider URL.
+
+  Raises:
+    Problem: 409 if no account of the provider is linked, 502 if the provider is unavailable.
+  """
+  settings = app_state.settings(request)
+  if ConfirmationMethod.OIDC not in await confirmation.methods(session, await user_service.get_user(session, principal.id), settings):
+    raise Problem(409, 'Conflict', 'this account cannot confirm that way')
+  try:
+    url, state = await _begin(request, session, OidcPurpose.CONFIRM, principal.id, principal.session_id)
+  except OidcError as exc:
+    raise Problem(502, 'Provider unavailable', exc.code) from exc
+  _set_state_cookie(response, settings, state)
+  return LinkStart(url=url)
+
+
 @router.post('/me/oidc/link')
-async def start_link(request: fastapi.Request, session: DbSession, principal: SessionPrincipal, response: fastapi.Response) -> LinkStart:
+async def start_link(request: fastapi.Request, session: DbSession, principal: ConfirmedPrincipal, response: fastapi.Response) -> LinkStart:
   """Connect a provider account to the logged-in user; navigate the browser to the returned URL.
 
   Args:

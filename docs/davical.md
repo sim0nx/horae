@@ -14,28 +14,32 @@
 
 ## Moving the data
 
-`horae import-davical` reads the DAViCal database and creates everything in horae. It never writes to DAViCal, so DAViCal
-can stay in use until you switch.
+The import is a program of its own in `tools/davical_import`, not a part of the server. It reads the DAViCal database and
+creates everything in horae. It never writes to DAViCal, so DAViCal can stay in use until you switch. Run it in the project
+folder, with the same configuration as the server.
 
-1. Install horae with the PostgreSQL driver (`uv sync --extra postgresql`; the container image has it) and bring its
+1. Install horae with the PostgreSQL driver (`uv sync --frozen --extra postgresql`) and bring its
    database up to date (`alembic upgrade head`, or start the server once).
 2. The DAViCal database must have revision 1.2.11 or newer; run `update-davical-database` there if not.
 3. Try it. Without `--apply` everything is done and then undone, so the report is exact:
 
     ```bash
     export HORAE_DAVICAL_URL=postgresql://davical_dba@db.example.org/davical
-    horae import-davical --rejected rejected/
+    .venv/bin/python -m tools.davical_import --rejected rejected/
     ```
 
 4. Read the report, correct in DAViCal what it lists under "Errors", and repeat.
 5. Stop DAViCal, so that nothing changes any more, and import:
 
     ```bash
-    horae import-davical --apply --rejected rejected/ --passwords passwords.csv
+    .venv/bin/python -m tools.davical_import --apply --rejected rejected/ --passwords passwords.csv
     ```
 
 Everything happens in one transaction: either all of it is there afterwards or nothing. Count on a minute for 10,000
 events. An account that has entries already is never imported a second time.
+
+The container image does not contain the program; mount it: `-v ./tools:/app/tools:ro`, with the command
+`python -m tools.davical_import …`.
 
 | Option | Meaning |
 |---|---|
@@ -68,4 +72,4 @@ an account in horae), subscriptions to calendars on other servers, and the conte
 ## Afterwards
 
 Addresses change from `/caldav.php/…` to `/dav/…`, and applications need an [app password](access.md#app-passwords). So
-the account has to be added again on every device; **Connect devices** in the web interface shows how.
+the account has to be added again on every device; **Connect devices** (in your profile) in the web interface shows how.

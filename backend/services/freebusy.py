@@ -10,7 +10,7 @@ from backend.db.models import Collection, CollectionKind, DavPrincipal, Item
 from backend.ical import calendar as ical
 from backend.ical import freebusy, times
 from backend.ical.freebusy import Period
-from backend.services import collections, compute
+from backend.services import collections, compute, items
 
 
 def in_range(start: dt.datetime | None, end: dt.datetime | None) -> sa.ColumnElement[bool]:
@@ -56,11 +56,12 @@ async def busy_in(
   """
   periods: list[Period] = []
   for calendar in calendars:
-    query = sa.select(Item.data).where(Item.collection_id == calendar.id, Item.component.in_(('VEVENT', 'VFREEBUSY')), in_range(start, end))
-    data = list((await session.scalars(query)).all())
     address = f'mailto:{calendar.owner.email}' if calendar.owner.email is not None else None
     timezone = times.timezone_of(calendar.timezone)
-    periods += await compute.run(_busy_periods, data, start, end, timezone=timezone, address=address, exclude_uid=exclude_uid, limit=limit)
+    conditions = (Item.collection_id == calendar.id, Item.component.in_(('VEVENT', 'VFREEBUSY')), in_range(start, end))
+    async for part in items.in_parts(session, *conditions):
+      data = [item.data for item in part]
+      periods += await compute.run(_busy_periods, data, start, end, timezone=timezone, address=address, exclude_uid=exclude_uid, limit=limit)
   return freebusy.merge(periods)
 
 

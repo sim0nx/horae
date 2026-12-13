@@ -23,6 +23,21 @@ async def _identity(session: AsyncSession, claims: OidcClaims) -> OidcIdentity |
   return await session.scalar(sa.select(OidcIdentity).where(OidcIdentity.issuer == claims.issuer, OidcIdentity.subject == claims.subject))
 
 
+async def belongs_to(session: AsyncSession, claims: OidcClaims, user_id: uuid.UUID | None) -> bool:
+  """Whether a provider account is linked to a certain user.
+
+  Args:
+    session: The database session.
+    claims: The validated claims.
+    user_id: The user.
+
+  Returns:
+    True if it is.
+  """
+  identity = await _identity(session, claims)
+  return identity is not None and identity.user_id == user_id
+
+
 async def resolve_login(session: AsyncSession, claims: OidcClaims, settings: OidcSettings, dav: DavSettings | None = None) -> User:
   """Find, link or create the user of an OIDC login, then apply the role mapping.
 

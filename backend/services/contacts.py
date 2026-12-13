@@ -14,7 +14,7 @@ from backend.db.base import utcnow
 from backend.db.models import Collection, CollectionKind, Item
 from backend.ical import contentlines, times, vcard
 from backend.ical.contentlines import Component, Prop
-from backend.services import items, quotas
+from backend.services import items, locks, quotas
 from backend.settings import DavSettings
 
 NEW_CARD_VERSION = '3.0'  # the version every client understands
@@ -233,7 +233,7 @@ def write(card: Component, data: ContactData) -> None:
   card.set('REV', times.format_utc(utcnow()))
 
 
-async def search(session: AsyncSession, books: list[Collection], text: str, *, offset: int, limit: int) -> tuple[list[Item], int]:
+async def search(session: AsyncSession, books: list[Collection], text: str, *, offset: int, limit: int) -> tuple[list[tuple[uuid.UUID, int]], int]:
   """Cards of some address books.
 
   Args:
@@ -244,15 +244,15 @@ async def search(session: AsyncSession, books: list[Collection], text: str, *, o
     limit: Page size.
 
   Returns:
-    The page, ordered by name, and the number of all matches.
+    Ids and sizes of the cards of the page, ordered by name (for `items.by_id`), and the number of all matches.
   """
   query = sa.select(Item).where(Item.collection_id.in_([book.id for book in books]))
   if text.strip():
     needle = text.strip().lower()
     query = query.where(sa.or_(sa.func.lower(Item.summary).contains(needle, autoescape=True), sa.func.lower(Item.data).contains(needle, autoescape=True)))
   total = await session.scalar(sa.select(sa.func.count()).select_from(query.subquery())) or 0
-  rows = (await session.scalars(query.order_by(sa.func.lower(Item.summary), Item.id).offset(offset).limit(limit))).all()
-  return list(rows), total
+  page = query.with_only_columns(Item.id, Item.size).order_by(sa.func.lower(Item.summary), Item.id).offset(offset).limit(limit)
+  return [(row[0], row[1]) for row in (await session.execute(page)).all()], total
 
 
 async def save(
@@ -278,6 +278,7 @@ async def save(
   if collection.kind != CollectionKind.ADDRESSBOOK or not mask & (Privilege.WRITE_CONTENT if item is not None else Privilege.BIND):
     raise DavError(403, 'you cannot change this address book')
   seq = await items.lock_collection(session, collection)
+  await locks.check(session, collection, item.name if item is not None else '', membership=item is None)
   usage = await quotas.usage(session, collection.owner_id, settings)
   if item is None:
     uid = str(uuid.uuid4())

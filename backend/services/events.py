@@ -9,7 +9,6 @@ import enum
 import re
 import uuid
 
-import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.dav.errors import DavError
@@ -20,7 +19,7 @@ from backend.ical import calendar as ical
 from backend.ical import contentlines, itip, retrieval, times
 from backend.ical.contentlines import Component, Prop
 from backend.ical.freebusy import PRODID
-from backend.services import access, compute, items, principals, scheduling
+from backend.services import access, compute, items, locks, principals, scheduling
 from backend.services.access import Caller
 from backend.services.freebusy import in_range
 from backend.settings import DavSettings
@@ -137,7 +136,7 @@ class Occurrence:
   """An event instance in the calendar view.
 
   Attributes:
-    item: The object.
+    item_id: The object.
     collection: Its calendar.
     instance: The instance.
     key: RECURRENCE-ID value of the instance, '' for single events.
@@ -146,7 +145,7 @@ class Occurrence:
     role: The calendar owner's role in the meeting.
   """
 
-  item: Item
+  item_id: uuid.UUID
   collection: Collection
   instance: ical.Instance
   key: str
@@ -353,15 +352,14 @@ async def occurrences(
     details = access.sees_details(caller, collection, mask)
     timezone = times.timezone_of(collection.timezone)
     address = _owner_address(collection)
-    query = sa.select(Item).where(Item.collection_id == collection.id, Item.component == 'VEVENT', in_range(start, end))
-    rows = (await session.scalars(query)).all()
-    calculated = await compute.run(_calculated, [item.data for item in rows], start, end, details=details, timezone=timezone, limit=limit)
-    for item, (tree, reduced, found) in zip(rows, calculated, strict=True):
-      role = itip.role_of(tree, address)
-      for instance in found:
-        answer = _answer_of(itip.attendee(instance.source, address)) if role == itip.Role.ATTENDEE else None
-        result.append(Occurrence(item, collection, instance, key_of(tree, instance.recurrence_id), reduced, answer, role))
-  return sorted(result, key=lambda row: (row.instance.start, row.instance.end, row.item.summary))
+    async for part in items.in_parts(session, Item.collection_id == collection.id, Item.component == 'VEVENT', in_range(start, end)):
+      calculated = await compute.run(_calculated, [item.data for item in part], start, end, details=details, timezone=timezone, limit=limit)
+      for item, (tree, reduced, found) in zip(part, calculated, strict=True):
+        role = itip.role_of(tree, address)
+        for instance in found:
+          answer = _answer_of(itip.attendee(instance.source, address)) if role == itip.Role.ATTENDEE else None
+          result.append(Occurrence(item.id, collection, instance, key_of(tree, instance.recurrence_id), reduced, answer, role))
+  return sorted(result, key=lambda row: (row.instance.start, row.instance.end, row.instance.source.value('SUMMARY')))
 
 
 async def view(caller: Caller, item: Item, collection: Collection, mask: Privilege, key: str = '') -> EventView:
@@ -583,8 +581,9 @@ class Editor:
     if not self.mask & privilege:
       raise DavError(403, 'you cannot change entries of this calendar')
 
-  async def _open(self, item: Item, etag: str | None) -> tuple[int, Item, Component]:
+  async def _open(self, item: Item, etag: str | None, *, removing: bool = False) -> tuple[int, Item, Component]:
     seq = await items.lock_collection(self.session, self.collection)
+    await locks.check(self.session, self.collection, item.name, membership=removing)
     current = await items.find(self.session, self.collection, item.name)
     if current is None:
       raise DavError(404, 'the event was deleted meanwhile')
@@ -616,6 +615,7 @@ class Editor:
     tree = Component('VCALENDAR', [Prop('VERSION', '2.0'), Prop('PRODID', PRODID), Prop('CALSCALE', 'GREGORIAN')], [event])
     await _write(self.session, tree, event, data, self.collection.owner, is_new=True)
     seq = await items.lock_collection(self.session, self.collection)
+    await locks.check(self.session, self.collection, f'{uid}.ics', membership=True)
     return await self._save(f'{uid}.ics', tree, seq, None)
 
   async def update(self, item: Item, data: EventData, *, key: str = '', etag: str | None = None) -> Item:
@@ -644,7 +644,7 @@ class Editor:
       etag: The version the deletion is based on.
     """
     self._need(Privilege.UNBIND if not key else Privilege.WRITE_CONTENT)
-    seq, current, tree = await self._open(item, etag)
+    seq, current, tree = await self._open(item, etag, removing=not key)
     if not key:
       await scheduling.removed(self.session, self.collection, current, settings=self.settings, mask=self.mask)
       await items.delete(self.session, self.collection, current, seq=seq)

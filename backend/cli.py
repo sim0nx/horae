@@ -2,8 +2,6 @@
 
 import argparse
 import asyncio
-import os
-import pathlib
 import secrets
 import sys
 from collections.abc import Sequence
@@ -106,44 +104,6 @@ def _prune(_args: argparse.Namespace) -> int:
   return asyncio.run(_prune_async())
 
 
-async def _import_davical_async(args: argparse.Namespace, url: str) -> int:
-  from backend.api.problems import Problem
-  from backend.davical.convert import Conversion, Options
-  from backend.davical.source import SourceError, open_database
-  from backend.db.engine import Database
-  from backend.settings import get_settings
-
-  settings = get_settings()
-  options = Options(args.email_domain, args.admins, args.passwords if args.apply else None, args.rejected)
-  database = Database(settings.database.url)
-  try:
-    async with open_database(url) as davical, database.session() as session:
-      report = await Conversion(session, davical, await davical.read(), settings.dav, options).run()
-      if args.apply and not report.errors:
-        await session.commit()
-      else:
-        await session.rollback()
-  except (SourceError, Problem, OSError) as exc:
-    print(f'error: {exc}; nothing was changed', file=sys.stderr)
-    return 1
-  finally:
-    await database.dispose()
-  print(report.text())
-  if report.errors:
-    print('\nnothing was changed', file=sys.stderr)
-    return 1
-  print('\nimported' if args.apply else '\nthis was a trial run, nothing was changed; add --apply to import', file=sys.stderr)
-  return 0
-
-
-def _import_davical(args: argparse.Namespace) -> int:
-  url = args.source or os.environ.get('HORAE_DAVICAL_URL', '')
-  if not url:
-    print('error: name the DAViCal database with --source or HORAE_DAVICAL_URL', file=sys.stderr)
-    return 1
-  return asyncio.run(_import_davical_async(args, url))
-
-
 def build_parser() -> argparse.ArgumentParser:
   """Argument parser with all sub-commands.
 
@@ -170,17 +130,6 @@ def build_parser() -> argparse.ArgumentParser:
 
   prune = commands.add_parser('prune', help='delete old audit events and sync history, expired sessions and locks (run by a timer)')
   prune.set_defaults(func=_prune)
-
-  davical = commands.add_parser(
-    'import-davical', help='take over users, groups, calendars, address books and sharing from DAViCal (a trial run without --apply)'
-  )
-  davical.add_argument('--source', help='postgresql://user@host/davical; with a password better in HORAE_DAVICAL_URL or ~/.pgpass')
-  davical.add_argument('--apply', action='store_true', help='import; otherwise everything is tried and undone, to show the report')
-  davical.add_argument('--email-domain', default='', metavar='DOMAIN', help='address <username>@DOMAIN for accounts without a valid one')
-  davical.add_argument('--admins', action='store_true', help='administrators of DAViCal become administrators')
-  davical.add_argument('--passwords', type=pathlib.Path, metavar='FILE', help='write a one-time password for every new user to a new CSV file (with --apply)')
-  davical.add_argument('--rejected', type=pathlib.Path, metavar='FOLDER', help='store entries that cannot be imported as files')
-  davical.set_defaults(func=_import_davical)
 
   return parser
 

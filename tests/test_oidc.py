@@ -19,7 +19,7 @@ from backend.services import users as user_service
 from backend.settings import OidcSettings, Settings
 from tests.conftest import ORIGIN, make_user
 from tests.fake_idp import CLIENT_ID, CLIENT_SECRET, ISSUER, FakeProvider
-from tests.test_auth import browser, csrf, logged_in
+from tests.test_auth import browser, confirm, csrf, logged_in
 
 pytestmark = pytest.mark.anyio
 
@@ -178,6 +178,8 @@ async def test_self_service_link_and_unlink(app: fastapi.FastAPI, client: httpx2
   await make_user(db, 'bob@example.org')
   token = (await logged_in(client, 'bob@example.org'))['csrf_token']
 
+  assert (await client.post('/api/v1/me/oidc/link', headers=csrf(token))).status_code == 403  # a stolen session is not enough
+  await confirm(client, token)
   started = await client.post('/api/v1/me/oidc/link', headers=csrf(token))
   assert started.status_code == 200
   location = started.json()['url']
@@ -193,6 +195,7 @@ async def test_self_service_link_and_unlink(app: fastapi.FastAPI, client: httpx2
   await make_user(db, 'carol@example.org')
   async with browser(app) as carol:
     carol_token = (await logged_in(carol, 'carol@example.org'))['csrf_token']
+    await confirm(carol, carol_token)
     location = (await carol.post('/api/v1/me/oidc/link', headers=csrf(carol_token))).json()['url']
     code = provider.authorize(location, claims_for('bob-at-idp', 'x@example.org'))
     state = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(location).query))['state']

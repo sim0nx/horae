@@ -310,6 +310,27 @@ class DeadProperty(UUIDPrimaryKeyMixin, Base):
   value: orm.Mapped[str] = orm.mapped_column(sa.Text)
 
 
+class MessageCount(Base):
+  """Scheduling messages one sender delivered to one recipient per day.
+
+  The counter survives the trimming of the inbox: deleting messages does not make room again (the flood limit of
+  `services.quotas.is_flooding`).
+
+  Attributes:
+    sender_id: Who sent.
+    recipient_id: Who receives.
+    day: The UTC day.
+    count: Messages delivered that day.
+  """
+
+  __tablename__ = 'message_count'
+
+  sender_id: orm.Mapped[uuid.UUID] = orm.mapped_column(sa.ForeignKey('principal.id', ondelete='CASCADE'), primary_key=True)
+  recipient_id: orm.Mapped[uuid.UUID] = orm.mapped_column(sa.ForeignKey('principal.id', ondelete='CASCADE'), primary_key=True)
+  day: orm.Mapped[dt.date] = orm.mapped_column(sa.Date, primary_key=True)
+  count: orm.Mapped[int] = orm.mapped_column(default=1)
+
+
 class Lock(Base):
   """A WebDAV write lock (RFC 4918 §6) on a collection or one of its members.
 

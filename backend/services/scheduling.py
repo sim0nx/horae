@@ -113,7 +113,6 @@ async def save(
     DavError: With the violated precondition.
   """
   address = _address(collection.owner)
-  usage = await quotas.usage(session, collection.owner_id, settings)
   tree: Component | None = None
   if settings.auto_schedule and collection.kind == CollectionKind.CALENDAR and address is not None:
     try:
@@ -123,7 +122,11 @@ async def save(
   old = ical.parse_tree(existing.data) if existing is not None and tree is not None else None
   role, old_role = (itip.role_of(tree, address), itip.role_of(old, address)) if address is not None else (Role.NONE, Role.NONE)
   if tree is None or address is None or Role.NONE == role == old_role:
-    item = await items.store(session, collection, name, data, seq=seq, settings=settings, existing=existing, url=url, usage=usage)
+    # the usage is read again right before storing: the checks above take time, and other collections of the owner
+    # may have filled up meanwhile (the lock covers this collection alone)
+    item = await items.store(
+      session, collection, name, data, seq=seq, settings=settings, existing=existing, url=url, usage=await quotas.usage(session, collection.owner_id, settings)
+    )
     item.schedule_tag = None
     return Saved(item, unchanged=True)
 
@@ -142,7 +145,17 @@ async def save(
     await _invite(session, collection.owner, address, tree, old if old_role == Role.ORGANIZER else None, settings=settings)
   after = contentlines.serialize(tree)
   unchanged = after == before
-  item = await items.store(session, collection, name, data if unchanged else after, seq=seq, settings=settings, existing=existing, url=url, usage=usage)
+  item = await items.store(
+    session,
+    collection,
+    name,
+    data if unchanged else after,
+    seq=seq,
+    settings=settings,
+    existing=existing,
+    url=url,
+    usage=await quotas.usage(session, collection.owner_id, settings),
+  )
   item.schedule_tag = new_tag() if role != Role.NONE else None
   await session.flush()
   return Saved(item, unchanged)
@@ -264,7 +277,7 @@ async def _deliver_request(session: AsyncSession, sender: DavPrincipal, recipien
       if (prop := itip.attendee(item, recipient)) is not None:
         prop.params['PARTSTAT'] = [answer]
   if not flooding:
-    await items.store_message(session, inbox, contentlines.serialize(itip.message(view, 'REQUEST', utcnow())), uid, summary, sender=sender)
+    await items.store_message(session, inbox, contentlines.serialize(itip.message(view, 'REQUEST', utcnow())), uid, summary, sender=sender, settings=settings)
   await _apply(session, sender, principal, uid, view, settings=settings)
   return status, answer
 
@@ -330,7 +343,7 @@ async def _deliver_cancel(session: AsyncSession, sender: DavPrincipal, recipient
   uid = event.value('UID')
   if not await quotas.is_flooding(session, sender, principal, settings):
     message = contentlines.serialize(itip.message(view, 'CANCEL', utcnow()))
-    await items.store_message(session, inbox, message, uid, event.value('SUMMARY'), sender=sender)
+    await items.store_message(session, inbox, message, uid, event.value('SUMMARY'), sender=sender, settings=settings)
   organizer = _organizer_of(sender)
   for item, calendar in await _objects_of(session, principal, uid):
     tree = ical.parse_tree(item.data)
@@ -368,7 +381,7 @@ async def _deliver_reply(session: AsyncSession, sender: DavPrincipal, address: s
   uid = ical.master_of(tree).value('UID')
   text = contentlines.serialize(itip.reply(tree, address, status, utcnow()))
   if not await quotas.is_flooding(session, sender, organizer, settings):
-    await items.store_message(session, inbox, text, uid, ical.master_of(tree).value('SUMMARY'), sender=sender)
+    await items.store_message(session, inbox, text, uid, ical.master_of(tree).value('SUMMARY'), sender=sender, settings=settings)
   for item, calendar in await _objects_of(session, organizer, uid):
     target = ical.parse_tree(item.data)
     if item.schedule_tag is None or itip.role_of(target, _address(organizer) or '') != Role.ORGANIZER:

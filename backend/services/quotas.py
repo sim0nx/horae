@@ -1,7 +1,6 @@
 """Limits per owner, so that one account cannot fill the storage of everybody."""
 
 import dataclasses
-import datetime as dt
 import uuid
 
 import sqlalchemy as sa
@@ -10,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.dav.errors import DavError
 from backend.dav.xml import dav
 from backend.db.base import utcnow
-from backend.db.models import Binding, Collection, CollectionKind, DavPrincipal, DeadProperty, Item
+from backend.db.models import Binding, Collection, CollectionKind, DavPrincipal, DeadProperty, Item, MessageCount
 from backend.settings import DavSettings
 
 _COUNTED = (CollectionKind.CALENDAR, CollectionKind.ADDRESSBOOK)
@@ -88,7 +87,9 @@ async def usage(session: AsyncSession, owner_id: uuid.UUID, settings: DavSetting
   owned = sa.select(Collection.id).where(Collection.owner_id == owner_id, Collection.kind.in_(_COUNTED))
   inside = Item.collection_id.in_(owned)
   objects, size = (await session.execute(sa.select(sa.func.count(), sa.func.coalesce(sa.func.sum(Item.size), 0)).where(inside))).one()
-  length = sa.select(sa.func.coalesce(sa.func.sum(sa.func.length(DeadProperty.value)), 0))
+  # the bytes of the properties, not their characters: the limits are in bytes, as `Item.size` is (CAST to a
+  # binary string counts bytes on SQLite and on PostgreSQL alike)
+  length = sa.select(sa.func.coalesce(sa.func.sum(sa.func.length(sa.cast(DeadProperty.value, sa.LargeBinary))), 0))
   of_collections = await session.scalar(length.where(DeadProperty.collection_id.in_(owned))) or 0
   of_items = await session.scalar(length.where(DeadProperty.item_id.in_(sa.select(Item.id).where(inside)))) or 0
   return Usage(int(objects), int(size) + int(of_collections) + int(of_items), settings)
@@ -142,6 +143,8 @@ async def check_bindings(session: AsyncSession, principal: DavPrincipal, setting
 async def is_flooding(session: AsyncSession, sender: DavPrincipal, recipient: DavPrincipal, settings: DavSettings) -> bool:
   """Whether a sender has used up the messages to one recipient for a day.
 
+  The counter of delivered messages survives the trimming of the inbox: deleting messages does not make room again.
+
   Args:
     session: The database session.
     sender: Who sends.
@@ -151,12 +154,34 @@ async def is_flooding(session: AsyncSession, sender: DavPrincipal, recipient: Da
   Returns:
     True if nothing new may arrive.
   """
-  # the recipient may have deleted messages already, but then the events are still there
-  query = (
-    sa.select(sa.func.count())
-    .select_from(Item)
-    .join(Collection, Collection.id == Item.collection_id)
-    .where(Item.sender_id == sender.id, Item.created_at > utcnow() - dt.timedelta(days=1), Collection.owner_id == recipient.id)
-    .group_by(Collection.kind)
+  count = await session.scalar(
+    sa.select(MessageCount.count).where(MessageCount.sender_id == sender.id, MessageCount.recipient_id == recipient.id, MessageCount.day == utcnow().date())
   )
-  return max((await session.scalars(query)).all(), default=0) >= settings.max_messages_per_day
+  return (count or 0) >= settings.max_messages_per_day
+
+
+async def note_delivery(session: AsyncSession, sender: DavPrincipal, recipient: DavPrincipal, settings: DavSettings) -> bool:
+  """Count a scheduling message that is about to go into an inbox.
+
+  The caller holds the lock of the inbox, so deliveries to one inbox never race, and the count survives trimming.
+
+  Args:
+    session: The database session.
+    sender: Who sends.
+    recipient: Who receives.
+    settings: The limits.
+
+  Returns:
+    True if the message was counted and may be stored, False at the limit of the day (nothing counted).
+  """
+  day = utcnow().date()
+  row = await session.scalar(
+    sa.select(MessageCount).where(MessageCount.sender_id == sender.id, MessageCount.recipient_id == recipient.id, MessageCount.day == day)
+  )
+  if row is None:
+    session.add(MessageCount(sender_id=sender.id, recipient_id=recipient.id, day=day, count=1))
+    return True
+  if row.count >= settings.max_messages_per_day:
+    return False
+  row.count += 1
+  return True

@@ -8,7 +8,7 @@ import pydantic
 from backend.api import state as app_state
 from backend.api.problems import Problem
 from backend.api.v1.schemas import Password, Strict
-from backend.auth import confirmation, mfa, passwords, throttle
+from backend.auth import confirmation, mfa, passwords, sessions, throttle
 from backend.auth.confirmation import ConfirmationMethod
 from backend.auth.principal import SessionPrincipal
 from backend.db.base import utcnow
@@ -77,8 +77,8 @@ async def _offered(request: fastapi.Request, session: DbSession, user: User, met
 
 
 async def _reserve(request: fastapi.Request, user: User) -> list[str]:
-  # counted before the proof is checked, together with the second factors at sign-in
-  keys = [throttle.mfa_key(user.id)]
+  # counted before the proof is checked, together with the second factors at sign-in, the address included
+  keys = [throttle.mfa_key(user.id), throttle.ip_key(sessions.client_ip(request))]
   wait = await throttle.reserve(app_state.database(request), keys, app_state.settings(request).login)
   if wait is not None:
     raise Problem(429, 'Too many attempts', f'retry in {wait} seconds', retry_after=wait)

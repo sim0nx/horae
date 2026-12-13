@@ -91,7 +91,7 @@ async def _prune_async() -> int:
         'audit_event': await audit.prune(session, settings.prune.audit_days),
         'tombstone': await items.prune_tombstones(session, settings.dav.sync_history_days),
         **await housekeeping.prune_auth_state(session),
-        **await housekeeping.prune_dav_state(session),
+        **await housekeeping.prune_dav_state(session, older_than_days=settings.prune.audit_days),
       }
       await session.commit()
   finally:

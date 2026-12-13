@@ -7,7 +7,6 @@ import uuid
 import fastapi
 import sqlalchemy as sa
 
-from backend.auth.principal import Principal
 from backend.dav import methods, properties, resources, urls, xml
 from backend.dav.context import Context, document
 from backend.dav.errors import DavError
@@ -16,24 +15,11 @@ from backend.dav.resources import Resource, ResourceKind
 from backend.dav.xml import Element, dav, element, href
 from backend.db.base import utcnow
 from backend.db.models import Collection, DavPrincipal, GranteeKind, Lock
-from backend.services import audit, collections, items, quotas
+from backend.services import collections, items, quotas
 
 MAX_LOCKS = 50
 MAX_LOCK_OWNER = 4096
 _TIMEOUT = re.compile(r'Second-(\d{1,10})', re.IGNORECASE)
-
-
-def _audit(ctx: Context, action: str, resource: Resource, details: dict[str, object]) -> None:
-  actor = getattr(ctx.request.state, 'principal', None)
-  audit.record(
-    ctx.session,
-    action,
-    actor=actor if isinstance(actor, Principal) else None,
-    request=ctx.request,
-    target_type='collection' if resource.collection is not None else 'principal',
-    target_label=resource.url,
-    details=details,
-  )
 
 
 # --- ACL ----------------------------------------------------------------------------------------------------------------
@@ -118,7 +104,7 @@ async def acl(ctx: Context) -> fastapi.Response:
       await collections.set_grant(ctx.session, scope, grant.grantee_kind, grant.grantee, Privilege.NONE)
   for (kind, _id), (principal, mask) in wanted.items():
     await collections.set_grant(ctx.session, scope, kind, principal, mask)
-  _audit(ctx, 'dav.acl', resource, {'grants': {principal.name if principal else kind.value: int(mask) for (kind, _id), (principal, mask) in wanted.items()}})
+  ctx.audit('dav.acl', resource, {'grants': {principal.name if principal else kind.value: int(mask) for (kind, _id), (principal, mask) in wanted.items()}})
   return fastapi.Response(status_code=200)
 
 
@@ -164,6 +150,7 @@ async def lock(ctx: Context) -> fastapi.Response:
     raise DavError(403, 'this resource cannot be locked')
   await ctx.require(resource, Privilege.WRITE_CONTENT)
   if not ctx.body.strip():
+    ctx.audit('dav.lock', resource, {'refresh': True})  # a failed refresh loses the row with the request
     return await _refresh(ctx, resource)
 
   info = ctx.xml(dav('lockinfo'))
@@ -201,6 +188,7 @@ async def lock(ctx: Context) -> fastapi.Response:
   )
   ctx.session.add(created)
   await ctx.session.flush()
+  ctx.audit('dav.lock', resource, {'exclusive': exclusive, 'infinite': infinite})
   return _lock_response(created, resource.url, 200, with_token=True)
 
 
@@ -227,6 +215,7 @@ async def unlock(ctx: Context) -> fastapi.Response:
   if found.principal_id != ctx.own_principal_id() and not mask & Privilege.UNLOCK:
     raise ctx.denied(resource, Privilege.UNLOCK)
   await ctx.session.delete(found)
+  ctx.audit('dav.unlock', resource)
   return fastapi.Response(status_code=204)
 
 
@@ -274,6 +263,7 @@ async def bind(ctx: Context) -> fastapi.Response:
     raise DavError(409, 'the collection is already bound here', dav('cycle-allowed'))
   await quotas.check_bindings(ctx.session, home.principal, ctx.settings.dav)
   await collections.bind(ctx.session, home.principal, source.collection, segment)
+  ctx.audit('dav.bind', source, {'home': home.url, 'name': segment})
   return fastapi.Response(status_code=201, headers={'Location': f'{home.url}{urls.quote(segment)}/'})
 
 
@@ -295,6 +285,7 @@ async def unbind(ctx: Context) -> fastapi.Response:
   if member.kind != ResourceKind.COLLECTION:
     raise DavError(409, 'no such member', dav('unbind-source-exists'))
   await methods.delete_collection(ctx, member)
+  ctx.audit('dav.unbind', member)
   return fastapi.Response(status_code=200)
 
 

@@ -300,6 +300,7 @@ async def test_admin_lists_and_revokes_user_keys_but_managers_cannot_touch_admin
   await make_user(db, 'manager@example.org', 'managers')
   async with browser(app) as manager:
     manager_csrf = (await logged_in(manager, 'manager@example.org'))['csrf_token']
+    assert (await manager.get(f'/api/v1/users/{admin.id}/api-keys')).status_code == 403  # reading the keys of a more privileged user
     denied = await manager.delete(f'/api/v1/users/{admin.id}/api-keys/{own["id"]}', headers=csrf(manager_csrf))
   assert denied.status_code == 403
 

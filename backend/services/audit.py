@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.auth.principal import Principal
 from backend.db.base import utcnow
 from backend.db.engine import Database
-from backend.db.models import AuditEvent
+from backend.db.models import AuditEvent, Collection, DavActivity
 
 
 def _event(
@@ -129,6 +129,33 @@ async def record_failure(
       )
     )
     await session.commit()
+
+
+async def count_activity(session: AsyncSession, *, actor: Principal, collection: Collection, operation: str) -> None:
+  """Count one ordinary item-level write in the hourly activity of an account.
+
+  Destructive DAV operations get a row of their own (`record`); PUT, POST, DELETE of an object, COPY and MOVE only
+  count here, so that a stolen password shows up as a flood without a row per write. The caller holds the lock of
+  the collection, so the counters never race.
+
+  Args:
+    session: The caller's session.
+    actor: Who acts.
+    collection: The collection written to; for MOVE, the source and the destination.
+    operation: The HTTP method: PUT, POST, DELETE, COPY or MOVE.
+  """
+  hour = utcnow().replace(minute=0, second=0, microsecond=0)
+  scope = (
+    DavActivity.actor_id == actor.id,
+    DavActivity.collection_id == collection.id,
+    DavActivity.hour == hour,
+    DavActivity.operation == operation,
+  )
+  row = await session.scalar(sa.select(DavActivity).where(*scope))
+  if row is None:
+    session.add(DavActivity(actor_id=actor.id, collection_id=collection.id, hour=hour, operation=operation, count=1))
+  else:
+    row.count += 1
 
 
 async def prune(session: AsyncSession, older_than_days: int) -> int:

@@ -199,7 +199,8 @@ async def unlink(session: AsyncSession, actor: Principal, user: User, identity_i
   identity = await session.get(OidcIdentity, identity_id)
   if identity is None or identity.user_id != user.id:
     raise Problem(404, 'Identity not found')
-  if user.password_hash is None and len(await identities(session, user.id)) == 1:
+  # a stored password counts as a way to log in only when it can be used to log in
+  if (user.password_hash is None or not user.allow_password) and len(await identities(session, user.id)) == 1:
     raise Problem(409, 'Conflict', 'this is the only way the user can log in')
   await session.delete(identity)
   await session.flush()

@@ -5,10 +5,11 @@ import datetime as dt
 import fastapi
 import httpx2
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.base import utcnow
-from backend.db.models import UserStatus
+from backend.db.models import LoginThrottle, UserStatus
 from backend.settings import Settings
 from tests.conftest import act_as, make_user
 
@@ -64,3 +65,35 @@ async def test_an_owner_publishes_busy_times(app: fastapi.FastAPI, client: httpx
   act_as(app, ann)
   assert (await client.delete(link)).status_code == 204
   assert (await client.get(second)).status_code == 404
+
+
+async def test_a_valid_address_refunds_the_attempt(app: fastapi.FastAPI, client: httpx2.AsyncClient, db: AsyncSession) -> None:
+  ann = await make_user(db, 'ann@example.org')
+  act_as(app, ann)
+  link = await _calendar_with_event(client)
+  url = (await client.put(link)).json()['url']
+
+  act_as(app, None)
+  for number in range(3):
+    assert (await client.get(f'/freebusy/wrong{number}.ifb')).status_code == 404
+  assert (await client.get(url)).status_code == 200
+
+  # the right address pays for nothing: it reserves an attempt and refunds it in the same request
+  row = await db.scalar(sa.select(LoginThrottle).where(LoginThrottle.key.startswith('ip:freebusy')))
+  assert row is not None
+  assert row.failures == 3
+
+
+async def test_wrong_addresses_are_delayed_per_client(client: httpx2.AsyncClient) -> None:
+  # free_failures=3 in the tests, and an address gets four times the allowance of one account
+  for number in range(13):
+    assert (await client.get(f'/freebusy/wrong{number}.ifb')).status_code == 404
+  limited = await client.get('/freebusy/wrong13.ifb')
+  assert limited.status_code == 429
+  assert int(limited.headers['retry-after']) >= 1
+
+
+async def test_an_impossibly_long_address_never_reaches_the_database(client: httpx2.AsyncClient, db: AsyncSession) -> None:
+  # the secrets are 43 characters; longer ones cannot be valid, so they never reach the database
+  assert (await client.get(f'/freebusy/{"x" * 200}.ifb')).status_code == 404
+  assert (await db.scalars(sa.select(LoginThrottle).where(LoginThrottle.key.startswith('ip:freebusy')))).all() == []

@@ -8,6 +8,7 @@ import sys
 from collections.abc import Sequence
 
 from backend.api.problems import Problem
+from backend.dav.errors import DavError
 from backend.db.engine import Database
 from backend.settings import get_settings
 from tools.davical_import.convert import Conversion, Options
@@ -25,7 +26,7 @@ async def _run(args: argparse.Namespace, url: str) -> int:
         await session.commit()
       else:
         await session.rollback()
-  except (SourceError, Problem, OSError) as exc:
+  except (SourceError, Problem, OSError, DavError) as exc:
     print(f'error: {exc}; nothing was changed', file=sys.stderr)
     return 1
   finally:

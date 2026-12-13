@@ -1,6 +1,7 @@
 """Validation of calendar objects (RFC 5545, RFC 4791 §4.1) and recurrence expansion."""
 
 import calendar as calendar_module
+import contextlib
 import contextvars
 import dataclasses
 import datetime as dt
@@ -8,7 +9,7 @@ import logging
 import math
 import re
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from typing import Any
 
 import icalendar
@@ -652,6 +653,21 @@ def budget() -> Budget:
   return found
 
 
+@contextlib.contextmanager
+def charged() -> Generator[None]:
+  """Charge the processor time a block uses to the budget of the request.
+
+  Yields:
+    Nothing; the time is charged when the block leaves.
+  """
+  used = budget()
+  clock = time.thread_time()
+  try:
+    yield
+  finally:
+    used.spent += time.thread_time() - clock
+
+
 def instances(tree: Component, start: dt.datetime, end: dt.datetime, *, timezone: dt.tzinfo = dt.UTC, limit: int = 3000, cut: bool = False) -> list[Instance]:
   """Every instance of an object with a start that overlaps a window.
 
@@ -717,7 +733,8 @@ def _walk(tree: Component, start: dt.datetime, end: dt.datetime, *, timezone: dt
     Each instance once.
 
   Raises:
-    TooManyInstancesError: If the request has used up its time for calculations.
+    TooManyInstancesError: If the request has used up its time for calculations, or if the window reaches
+      too far into a series to be calculated within it.
   """
   components = main_components(tree)
   if not components:
@@ -739,13 +756,26 @@ def _walk(tree: Component, start: dt.datetime, end: dt.datetime, *, timezone: dt
     if (recurrence_id := _moment(item, 'RECURRENCE-ID')) is not None
   }
   master = master_of(tree)
-  starts = [times.to_utc(limits[0], timezone) for item in calendar.walk(name) if (limits := span(item)) is not None]
+  # the start of every series and its rules: the library walks a series from its start to the window, however far
+  # that reaches, and one walk cannot be interrupted (its lazy APIs walk the whole start again for every span)
+  starts: list[dt.datetime] = []
+  walks: list[tuple[dt.datetime, Any]] = []
+  for item in calendar.walk(name):
+    if (limits := span(item)) is None:
+      continue
+    begin = times.to_utc(limits[0], timezone)
+    starts.append(begin)
+    walks.extend((begin, rule) for rule in _as_list(item.get('RRULE')))
   query = recurring_ical_events.of(calendar, components=[name])
   seen: set[tuple[dt.datetime, dt.datetime]] = set()
   time_used = budget()
   for begin, until in _steps(start, end, min(starts, default=start)):
     if time_used.spent > MAX_CALCULATION:
       raise TooManyInstancesError('the request needs too much time to calculate recurring events')
+    # the walk of this part costs as many steps as there are instances from the start of the series to its end
+    # (as `_check_history` counts them when storing); more than allowed: refuse before walking, not after
+    if sum(_past_instances(rule, from_start, until) for from_start, rule in walks) > MAX_PAST_INSTANCES:
+      raise TooManyInstancesError('the window reaches too far into the series')
     clock = time.thread_time()
     # the library compares floating times and dates loosely, so ask for a little more and test exactly below
     part = query.between(_shift(begin, -times.MAX_OFFSET), _shift(until, times.MAX_OFFSET))

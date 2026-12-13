@@ -24,7 +24,7 @@ from backend.db.base import utcnow
 from backend.db.models import Collection, CollectionKind, Item
 from backend.ical import calendar as ical
 from backend.ical import freebusy, times
-from backend.services import access, collections, compute, groups, items, quotas, scheduling, transfer
+from backend.services import access, audit, collections, compute, groups, items, quotas, scheduling, transfer
 from backend.services import freebusy as freebusy_service
 
 DAV_CLASSES = '1, 2, 3, access-control, extended-mkcol, bind, calendar-access, calendar-schedule, calendar-auto-schedule, addressbook'
@@ -205,6 +205,8 @@ async def _store(ctx: Context, parent: Resource, name: str) -> fastapi.Response:
   if not created and (await content.load(ctx, target)).reduced:
     raise DavError(403, 'this entry is private: its details are hidden and would be lost')
   saved = await scheduling.save(ctx.session, collection, name, data, seq=seq, settings=ctx.settings.dav, existing=target.item, mask=mask, url=parent.url)
+  if ctx.actor is not None:
+    await audit.count_activity(ctx.session, actor=ctx.actor, collection=collection, operation=ctx.request.method)
   target = resources.object_in(parent, name, saved.item)
   headers = {'Last-Modified': properties.http_date(saved.item.updated_at)}
   if saved.item.schedule_tag is not None:
@@ -283,6 +285,8 @@ async def delete_item(ctx: Context, resource: Resource) -> None:
     silent = (ctx.header('schedule-reply') or 'T').upper() == 'F'
     await scheduling.removed(ctx.session, collection, current.item, settings=ctx.settings.dav, mask=mask, send_reply=not silent)
     await items.delete(ctx.session, collection, current.item, seq=seq)
+    if ctx.actor is not None:
+      await audit.count_activity(ctx.session, actor=ctx.actor, collection=collection, operation='DELETE')
 
 
 async def delete_collection(ctx: Context, resource: Resource) -> None:
@@ -329,6 +333,7 @@ async def delete(ctx: Context) -> fastapi.Response:
     if ctx.depth(default='infinity') != 'infinity':
       raise DavError(400, 'collections are deleted with Depth: infinity')
     await delete_collection(ctx, resource)
+    ctx.audit('dav.delete', resource, {'binding': resource.binding is not None})
   else:
     raise DavError(403, 'this resource cannot be deleted')
   return fastapi.Response(status_code=204)
@@ -393,8 +398,10 @@ async def proppatch(ctx: Context) -> fastapi.Response:
   stats = await properties.write(ctx, resource, changes)
   if stats.failed:
     await ctx.session.rollback()
-  elif resource.kind == ResourceKind.COLLECTION and resource.collection is not None and resource.binding is None:
-    resource.collection.updated_at = utcnow()
+  else:
+    ctx.audit('dav.proppatch', resource, {'properties': len(changes)})
+    if resource.kind == ResourceKind.COLLECTION and resource.collection is not None and resource.binding is None:
+      resource.collection.updated_at = utcnow()
   if ctx.prefers('return', 'minimal') and not stats.failed:
     return fastapi.Response(status_code=200, headers={'Preference-Applied': 'return=minimal'})  # RFC 8144 §2.1
   return document(xml.multistatus([xml.response(resource.url, stats)]))
@@ -459,6 +466,7 @@ async def mkcol(ctx: Context) -> fastapi.Response:
   headers = {'Cache-Control': 'no-cache', 'Location': resource.url}
   if not stats.failed:
     await groups.show_to_members(ctx.session, collection, ctx.settings.dav)
+    ctx.audit('dav.mkcalendar' if is_calendar else 'dav.mkcol', created)
     return fastapi.Response(status_code=201, headers=headers)
   # RFC 5689 §3: nothing is created; the status of the response is that of the first real failure
   propstats = [node for node in xml.response(resource.url, stats) if node.tag == dav('propstat')]
@@ -505,6 +513,7 @@ async def _move_collection(ctx: Context, resource: Resource, target: Resource) -
   else:
     resource.need_collection().name = name
   await ctx.session.flush()
+  ctx.audit(f'dav.{ctx.request.method.lower()}', resource, {'to': target.url})
   return fastapi.Response(status_code=201, headers={'Location': target.url})
 
 
@@ -564,12 +573,17 @@ async def move_to(ctx: Context, resource: Resource, destination: str) -> fastapi
     saved = await scheduling.save(
       ctx.session, dest, target.name, item.data, seq=seqs[dest.id], settings=ctx.settings.dav, existing=None, mask=dest_mask, url=_folder(target.url)
     )
-    await items.copy_properties(ctx.session, item, saved.item)
+    await items.copy_properties(ctx.session, item, saved.item, await quotas.usage(ctx.session, dest.owner_id, ctx.settings.dav))
     if is_move:
       await items.delete(ctx.session, source, item, seq=seqs[source.id])
     headers = {'ETag': quoted(saved.item.etag)}
   if replaced is None:
     headers['Location'] = target.url
+  if ctx.actor is not None:
+    operation = 'MOVE' if is_move else 'COPY'
+    await audit.count_activity(ctx.session, actor=ctx.actor, collection=dest, operation=operation)
+    if is_move:
+      await audit.count_activity(ctx.session, actor=ctx.actor, collection=source, operation=operation)
   return fastapi.Response(status_code=201 if replaced is None else 204, headers=headers)
 
 

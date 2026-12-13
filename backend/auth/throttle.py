@@ -77,6 +77,18 @@ def key_ip_key(address: str | None) -> str:
   return f'ip:key:{_network(address)}'
 
 
+def freebusy_key(address: str | None) -> str:
+  """Throttle key of the public free/busy address, counted apart from sign-ins.
+
+  Args:
+    address: The client address.
+
+  Returns:
+    The key.
+  """
+  return f'ip:freebusy:{_network(address)}'
+
+
 def mfa_key(user_id: object) -> str:
   """Throttle key of second-factor attempts of a user.
 

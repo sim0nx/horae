@@ -1,5 +1,6 @@
 """Tests for single sign-on against a fake provider."""
 
+import time
 import urllib.parse
 from typing import Any
 
@@ -14,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.auth.oidc import OidcClient
 from backend.auth.permissions import BuiltinRole, GlobalPermission
 from backend.auth.principal import Principal
-from backend.db.models import OidcIdentity, OidcRoleMapping, RoleSource, User, UserRole, UserStatus
+from backend.db.models import LinkedVia, OidcIdentity, OidcRoleMapping, RoleSource, User, UserRole, UserSession, UserStatus
 from backend.services import users as user_service
 from backend.settings import OidcSettings, Settings
 from tests.conftest import ORIGIN, make_user
@@ -201,6 +202,11 @@ async def test_self_service_link_and_unlink(app: fastapi.FastAPI, client: httpx2
     state = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(location).query))['state']
     assert error_of(await carol.get('/api/v1/auth/oidc/callback', params={'code': code, 'state': state})) == 'identity_in_use'
 
+  # unlinking is a sensitive change: a session that is not confirmed is refused
+  await db.execute(sa.update(UserSession).values(confirmed_at=None))
+  await db.commit()
+  assert (await client.request('DELETE', f'/api/v1/me/oidc/{identities[0]["id"]}', headers=csrf(token))).status_code == 403
+  await confirm(client, token)
   assert (await client.request('DELETE', f'/api/v1/me/oidc/{identities[0]["id"]}', headers=csrf(token))).status_code == 204
 
 
@@ -216,11 +222,45 @@ async def test_only_login_method_cannot_be_unlinked(client: httpx2.AsyncClient, 
   configure(auto_activate=True)
   await sso(client, provider, claims_for('solo', 'solo@example.org'))
   me = (await client.get('/api/v1/auth/me')).json()
+  token = me['csrf_token']
   identity = (await client.get('/api/v1/me/oidc')).json()[0]
 
-  response = await client.request('DELETE', f'/api/v1/me/oidc/{identity["id"]}', headers=csrf(me['csrf_token']))
+  # an account without a password confirms by signing in at the provider again
+  location = (await client.post('/api/v1/me/confirmation/oidc', headers=csrf(token))).json()['url']
+  query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(location).query))
+  claims = claims_for('solo', 'solo@example.org')
+  claims['auth_time'] = int(time.time())
+  assert error_of(await client.get('/api/v1/auth/oidc/callback', params={'code': provider.authorize(location, claims), 'state': query['state']})) is None
+
+  response = await client.request('DELETE', f'/api/v1/me/oidc/{identity["id"]}', headers=csrf(token))
 
   assert response.status_code == 409
+
+
+async def test_a_password_that_cannot_log_in_does_not_keep_an_identity(
+  client: httpx2.AsyncClient, configure: Any, provider: FakeProvider, db: AsyncSession
+) -> None:
+  # a stored password counts as a way to log in only when it can be used to log in
+  configure(auto_activate=True)
+  user = await make_user(db, 'locked@example.org')
+  user.allow_password = False
+  db.add(OidcIdentity(user_id=user.id, issuer=ISSUER, subject='locked-at-idp', linked_via=LinkedVia.SELF))
+  await db.commit()
+
+  await sso(client, provider, claims_for('locked-at-idp', 'locked@example.org'))
+  me = (await client.get('/api/v1/auth/me')).json()
+  token = me['csrf_token']
+  identity = (await client.get('/api/v1/me/oidc')).json()[0]
+
+  location = (await client.post('/api/v1/me/confirmation/oidc', headers=csrf(token))).json()['url']
+  query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(location).query))
+  claims = claims_for('locked-at-idp', 'locked@example.org')
+  claims['auth_time'] = int(time.time())
+  assert error_of(await client.get('/api/v1/auth/oidc/callback', params={'code': provider.authorize(location, claims), 'state': query['state']})) is None
+
+  response = await client.request('DELETE', f'/api/v1/me/oidc/{identity["id"]}', headers=csrf(token))
+
+  assert response.status_code == 409  # the identity is the only way to log in
 
 
 # --- role mapping ----------------------------------------------------------------------------------------------------

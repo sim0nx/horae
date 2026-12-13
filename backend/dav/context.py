@@ -7,13 +7,14 @@ import uuid
 import fastapi
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.auth.principal import Principal
 from backend.dav import resources, xml
 from backend.dav.errors import DavError, need_privileges
 from backend.dav.privileges import PRIVILEGE_TREE, Privilege
 from backend.dav.resources import Resource, ResourceKind
 from backend.dav.xml import Element, dav
 from backend.db.models import Item, Lock
-from backend.services import items
+from backend.services import audit, items
 from backend.services import locks as locks_service
 from backend.services.access import Caller
 from backend.settings import Settings
@@ -262,6 +263,34 @@ class Context:
     if if_header is not None and not await self._if_holds(if_header, resource):
       raise DavError(412, 'the If header does not hold')
 
+  @property
+  def actor(self) -> Principal | None:
+    """The authenticated principal of the request, for the audit log.
+
+    Returns:
+      The principal, if the request carries one.
+    """
+    found = getattr(self.request.state, 'principal', None)
+    return found if isinstance(found, Principal) else None
+
+  def audit(self, action: str, resource: Resource, details: dict[str, object] | None = None) -> None:
+    """Record a successful DAV action in the audit log, in this request's transaction (a failed request loses it).
+
+    Args:
+      action: What was done (e.g. `dav.lock`).
+      resource: What it was done to.
+      details: Extra context (never secrets).
+    """
+    audit.record(
+      self.session,
+      action,
+      actor=self.actor,
+      request=self.request,
+      target_type='collection' if resource.collection is not None else 'principal',
+      target_label=resource.url,
+      details=details,
+    )
+
   async def _if_holds(self, header: str, resource: Resource) -> bool:
     # RFC 4918 §10.4: lists are alternatives, the conditions of one list must all hold
     found = _IF_LIST.findall(header)
@@ -274,6 +303,10 @@ class Context:
           target = await self.resolve(resources.path_of(tag))
         except DavError:
           target = Resource(ResourceKind.UNMAPPED, tag)
+        # the etag and the locks of a resource the caller may not read would be an oracle across accounts, and
+        # parsing it costs; without the privilege the conditions of this list simply do not hold
+        if target.kind != ResourceKind.UNMAPPED and not (await self.privileges(target) & Privilege.READ_CONTENT):
+          continue
       for group in re.findall(r'\(([^)]*)\)', lists):
         if await self._list_holds(group, target):
           return True

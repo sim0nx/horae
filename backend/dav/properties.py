@@ -769,12 +769,12 @@ async def _change_dead(ctx: Context, resource: Resource, name: str, value: Eleme
   row = await ctx.session.scalar(sa.select(DeadProperty).where(scope, DeadProperty.name == name))
   text = xml.to_text(value) if value is not None else ''
   if text:
-    if len(name) > quotas.MAX_PROPERTY_NAME or len(text) > quotas.MAX_PROPERTY_BYTES:
+    if len(name) > quotas.MAX_PROPERTY_NAME or len(text.encode()) > quotas.MAX_PROPERTY_BYTES:
       raise quotas.exceeded('the property is too long')
     if row is None and (await ctx.session.scalar(sa.select(sa.func.count()).select_from(DeadProperty).where(scope)) or 0) >= quotas.MAX_PROPERTIES:
       raise quotas.exceeded(f'at most {quotas.MAX_PROPERTIES} properties can be stored')
     owner_id = resource.need_collection().owner_id
-    (await quotas.usage(ctx.session, owner_id, ctx.settings.dav)).add(size=len(text) - (len(row.value) if row is not None else 0))
+    (await quotas.usage(ctx.session, owner_id, ctx.settings.dav)).add(size=len(text.encode()) - (len(row.value.encode()) if row is not None else 0))
   if value is None:
     if row is not None:
       await ctx.session.delete(row)

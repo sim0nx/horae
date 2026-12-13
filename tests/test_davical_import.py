@@ -168,6 +168,37 @@ async def test_accounts_calendars_and_contacts(davical: str, session: AsyncSessi
     assert expected in report
 
 
+async def test_a_name_the_server_cannot_hold_gets_a_new_one(davical: str, session: AsyncSession, capsys: pytest.CaptureFixture[str]) -> None:
+  # DAViCal accepted names horae refuses (control characters); the import must not die on them
+  if os.environ.get('HORAE_TEST_DAVICAL_URL', ''):
+    pytest.skip('needs the sample DAViCal database, not a real one')
+  with psycopg.connect(davical) as connection:
+    connection.execute(
+      'INSERT INTO collection (collection_id, user_no, parent_container, dav_name, dav_etag, dav_displayname, is_calendar, created, resourcetypes)'
+      ' VALUES (3010, 1001, %s, %s, %s, %s, true, %s, %s)',
+      ('/anna/', '/anna/bad\x01name/', '-1', 'Bad', '2020-01-01', '<DAV::collection/>'),
+    )
+    connection.execute(
+      'INSERT INTO dav_binding (bind_id, bound_source_id, dav_owner_id, parent_container, dav_name, dav_displayname) VALUES (5004, 3002, 2004, %s, %s, %s)',
+      ('/dora/', '/dora/bad\x01book/', 'Bad book'),
+    )
+    connection.commit()
+
+  assert await run('--source', davical, '--apply') == 0
+  report = capsys.readouterr().out
+  assert 'gets the address name' in report
+
+  calendars = await collections.owned(session, await principal(session, 'anna'), CollectionKind.CALENDAR)
+  assert {row.name for row in calendars} >= {'home', 'private', 'late'}
+  assert len(calendars) == 4  # the unusable name became a random one
+
+  dora = await principal(session, 'dora')
+  private = (await calendar(session, 'anna', 'private')).id
+  bound = [row for row in await collections.bindings_of(session, dora, CollectionKind.CALENDAR) if row.collection_id == private]
+  assert [row.name for row in bound]  # the unusable binding name became the generated one
+  assert all(row.name.startswith('shared-') for row in bound)
+
+
 async def test_nobody_gets_more_access_than_before(davical: str, session: AsyncSession) -> None:
   assert await run('--source', davical, '--apply') == 0
 

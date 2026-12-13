@@ -15,11 +15,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.auth import mfa
 from backend.db.engine import Database
-from backend.db.models import Item, RecoveryCode
+from backend.db.models import DavPrincipal, DeadProperty, Item, MessageCount, RecoveryCode
 from backend.ical import calendar as ical
 from backend.ical import contentlines
 from backend.ical.contentlines import Component, Prop
-from backend.services import compute, items
+from backend.services import compute, items, quotas
 from backend.settings import Settings
 from tests.conftest import make_user
 from tests.dav import Dav, calendar, card, event
@@ -88,9 +88,52 @@ async def test_stored_properties_are_limited(alice: Dav) -> None:
     return f'<X:{name} xmlns:X="urn:x">{value}</X:{name}>'
 
   assert 'HTTP/1.1 200' in (await alice.proppatch(CALENDAR, set_=named('fine'))).text
-  for bad in (named('n' * 600), named('big', 'x' * 70_000)):
+  for bad in (named('n' * 600), named('big', 'x' * 70_000), named('wide', 'é' * 40_000)):  # the last: 40 000 characters, 80 000 bytes
     assert 'HTTP/1.1 507' in (await alice.proppatch(CALENDAR, set_=bad)).text
   assert 'HTTP/1.1 507' in (await alice.proppatch(CALENDAR, set_=''.join(named(f'n{number}') for number in range(101)))).text
+
+
+async def test_the_stored_size_counts_bytes_not_characters(alice: Dav, settings: Settings, db: AsyncSession) -> None:
+  # a property of two-byte characters counts its bytes, as the size of objects does
+  assert 'HTTP/1.1 200' in (await alice.proppatch(CALENDAR, set_='<X:big xmlns:X="urn:x">' + 'é' * 30_000 + '</X:big>')).text
+  owner = await db.scalar(sa.select(DavPrincipal).where(DavPrincipal.name == 'alice'))
+  stored = await db.scalar(sa.select(DeadProperty.value))
+  assert owner is not None
+  assert stored is not None
+  assert len(stored) != len(stored.encode())  # the stored property holds characters of two bytes
+  assert (await quotas.usage(db, owner.id, settings.dav)).size == len(stored.encode())
+
+
+async def test_copying_an_object_counts_its_properties(alice: Dav, limit: Any) -> None:
+  limit(max_storage_mb=1)
+  # an object of some 350 kB with 200 kB of properties: both fit once into 1 MiB, the copy of both does not
+  assert (await alice.put(f'{CALENDAR}a.ics', event('a', description='x' * 350_000))).status == 201
+  for number in range(4):
+    assert 'HTTP/1.1 200' in (await alice.proppatch(f'{CALENDAR}a.ics', set_=f'<X:p{number} xmlns:X="urn:x">{"é" * 25_000}</X:p{number}>')).text
+  assert (await alice.request('MKCALENDAR', '/dav/calendars/alice/other/')).status == 201  # the UID of the object is taken in its calendar
+
+  copied = await alice.request('COPY', f'{CALENDAR}a.ics', Destination='/dav/calendars/alice/other/b.ics')
+  assert (copied.status, copied.condition) == (507, 'quota-not-exceeded')
+
+
+async def test_the_quota_is_read_again_after_the_checks(alice: Dav, limit: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+  limit(max_storage_mb=1)
+  real = ical.validate
+  filled = False
+
+  def filling(text: str, **kwargs: Any) -> Any:
+    nonlocal filled
+    validated = real(text, **kwargs)
+    filled = True  # as if another collection of the owner filled up during the checks of the save
+    return validated
+
+  async def growing_usage(_session: Any, _owner_id: Any, _settings: Any) -> quotas.Usage:
+    return quotas.Usage(0, 2 * 1024 * 1024 if filled else 0, _settings)
+
+  monkeypatch.setattr(ical, 'validate', filling)
+  monkeypatch.setattr(quotas, 'usage', growing_usage)
+  refused = await alice.put(f'{CALENDAR}a.ics', event('a'))
+  assert (refused.status, refused.condition) == (507, 'quota-not-exceeded')
 
 
 async def test_one_person_cannot_flood_another(alice: Dav, bob: Dav, limit: Any) -> None:
@@ -106,6 +149,23 @@ async def test_one_person_cannot_flood_another(alice: Dav, bob: Dav, limit: Any)
   assert (await alice.put(f'{CALENDAR}m0.ics', meeting('m0', start='20260303T090000Z', end='20260303T100000Z'))).status == 204
   assert '20260303T090000Z' in (await bob.report(BOB, EVERYTHING)).text
   assert await members(bob, INBOX) == 3
+
+
+async def test_deleting_messages_does_not_make_room_again(alice: Dav, bob: Dav, limit: Any, db: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> None:
+  limit(max_messages_per_day=3)
+  monkeypatch.setattr(items, 'MAX_MESSAGES', 1)  # the inbox keeps one message
+  for number in range(4):
+    assert (await alice.put(f'{CALENDAR}m{number}.ics', meeting(f'm{number}'))).status == 201
+
+  assert await members(bob, INBOX) == 1  # trimmed to one
+  assert (await alice.put(f'{CALENDAR}m4.ics', meeting('m4'))).status == 201
+  assert 'SCHEDULE-STATUS=5.1' in (await alice.get(f'{CALENDAR}m4.ics')).text.replace('\r\n ', '')
+  assert await members(bob, INBOX) == 1
+
+  # the count of the day survives the trimming: it says three, not the one message that is left
+  bob_id = await db.scalar(sa.select(DavPrincipal.id).where(DavPrincipal.name == 'bob'))
+  assert bob_id is not None
+  assert await db.scalar(sa.select(MessageCount.count).where(MessageCount.recipient_id == bob_id)) == 3
 
 
 EVERYTHING = '<C:calendar-query><D:prop><C:calendar-data/></D:prop><C:filter><C:comp-filter name="VCALENDAR"/></C:filter></C:calendar-query>'
@@ -174,6 +234,17 @@ async def test_requests_do_not_share_their_time(alice: Dav) -> None:
   window = '<C:time-range start="20260301T000000Z" end="20260401T000000Z"/>'
   body = f'<C:calendar-query><D:prop><D:getetag/></D:prop><C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VEVENT">{window}</C:comp-filter></C:comp-filter></C:filter></C:calendar-query>'
   assert (await alice.report(CALENDAR, body)).status == 207
+
+
+def test_parsing_charges_the_budget_of_the_request() -> None:
+  # reading the content of objects parses them in a thread, charged to the request like every calculation
+  one = ('BEGIN:VEVENT', 'DTSTAMP:20260101T000000Z', 'DTSTART:20260101T000000Z', 'DTEND:20260101T010000Z', 'END:VEVENT')
+  many = [line for number in range(200) for line in ('BEGIN:VEVENT', f'UID:{number}', *one[1:])]
+  ical.new_budget()
+  before = ical.budget().spent
+  with ical.charged():
+    ical.parse_tree(calendar(*many))
+  assert ical.budget().spent > before
 
 
 # --- input --------------------------------------------------------------------------------------------------------------

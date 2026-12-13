@@ -1,7 +1,7 @@
 """All models; importing this package registers every table on `Base.metadata` (Alembic autogenerate relies on it)."""
 
 from backend.db.models.api import ApiKey, ServiceAccount, ServiceAccountRole, ServiceAccountStatus
-from backend.db.models.audit import AuditEvent
+from backend.db.models.audit import AuditEvent, DavActivity
 from backend.db.models.auth import AuthMethod, LoginThrottle, RecoveryCode, SessionState, TotpCredential, UserSession, WebAuthnCredential
 from backend.db.models.dav import (
   Binding,
@@ -16,6 +16,7 @@ from backend.db.models.dav import (
   GranteeKind,
   Item,
   Lock,
+  MessageCount,
   Tombstone,
 )
 from backend.db.models.oidc import LinkedVia, OidcIdentity, OidcLoginState, OidcPurpose, OidcRoleMapping
@@ -30,6 +31,7 @@ __all__ = [
   'BookingPolicy',
   'Collection',
   'CollectionKind',
+  'DavActivity',
   'DavPrincipal',
   'DavPrincipalKind',
   'DeadProperty',
@@ -42,6 +44,7 @@ __all__ = [
   'LinkedVia',
   'Lock',
   'LoginThrottle',
+  'MessageCount',
   'OidcIdentity',
   'OidcLoginState',
   'OidcPurpose',

@@ -295,7 +295,12 @@ class Conversion:
       return
     entries = [item async for item in self.database.items(source)]
     name = _last_segment(source.path)
-    if await collections.name_taken(self.session, owner, kind, name) or len(name) > collections.MAX_NAME_LENGTH:
+    try:
+      collections.check_name(name)
+      taken = await collections.name_taken(self.session, owner, kind, name)
+    except DavError:
+      taken = True  # a name the server cannot hold: the collection gets a random one
+    if taken:
       name = str(uuid.uuid4())
       self.report.notes.append(f'{source.path} gets the address name {name}')
     color = source.properties.get(_COLOR, '').strip()
@@ -475,8 +480,13 @@ class Conversion:
         present = next((grant.mask for grant in grants if grant.grantee_id == principal.id), Privilege.NONE)
         await collections.set_grant(self.session, row, GranteeKind.PRINCIPAL, principal, present | mask)
       name: str | None = _last_segment(binding.path) or None
-      if name is not None and await collections.name_taken(self.session, principal, row.kind, name):
-        name = None
+      if name is not None:
+        try:
+          collections.check_name(name)
+        except DavError:
+          name = None  # a name the server cannot hold: the binding gets the generated one
+        if name is not None and await collections.name_taken(self.session, principal, row.kind, name):
+          name = None
       bound = await collections.bind(self.session, principal, row, name)
       if binding.name and binding.name != row.display_name:
         bound.display_name = binding.name[:200]

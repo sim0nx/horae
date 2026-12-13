@@ -127,6 +127,20 @@ async def test_conditional_requests(alice: Dav) -> None:
   assert (await alice.put(f'{CALENDAR}b.ics', event('b'), If_Match='*')).status == 412
 
 
+async def test_an_if_header_cannot_probe_a_calendar_one_may_not_read(alice: Dav, bob: Dav) -> None:
+  url = f'{CALENDAR}a.ics'
+  etag = (await alice.put(url, event('a'))).headers['etag']
+
+  # the condition itself holds for alice, so the etag is right
+  assert (await alice.put(f'{CALENDAR}b.ics', event('b'), If=f'<{url}> ([{etag}])')).status == 201
+
+  # bob names the same tag: without the privilege the conditions of that list do not hold, and the etag of
+  # another person's object never becomes an oracle across accounts
+  refused = await bob.put('/dav/calendars/bob/default/b.ics', event('c'), If=f'<{url}> ([{etag}])')
+  assert refused.status == 412
+  assert (await bob.get('/dav/calendars/bob/default/b.ics')).status == 404
+
+
 async def test_prefer_return_representation(alice: Dav) -> None:
   answer = await alice.put(f'{CALENDAR}a.ics', event('a'), Prefer='return=representation')
 

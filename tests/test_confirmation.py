@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.auth.oidc import OidcClient
 from backend.auth.permissions import BuiltinRole
 from backend.db.base import utcnow
-from backend.db.models import ApiKey, User, UserSession
+from backend.db.models import ApiKey, LoginThrottle, User, UserSession
 from backend.settings import Settings
 from tests.conftest import ORIGIN, STRONG_PASSWORD, make_user
 from tests.fake_idp import FakeProvider
@@ -81,6 +81,16 @@ async def test_guessing_is_slowed_down(client: httpx2.AsyncClient) -> None:
   found = [(await client.post('/api/v1/me/confirmation/password', json={'password': 'x'}, headers=csrf(token))).status_code for _ in range(8)]
   assert found[0] == 403
   assert found[-1] == 429
+
+
+@pytest.mark.usefixtures('bob')
+async def test_a_wrong_proof_also_counts_against_the_address(client: httpx2.AsyncClient, db: AsyncSession) -> None:
+  # a stolen session must not be able to exhaust the second factors of the account from one address unnoticed
+  token = (await logged_in(client, 'bob@example.org'))['csrf_token']
+  assert (await client.post('/api/v1/me/confirmation/password', json={'password': 'guessed'}, headers=csrf(token))).status_code == 403
+
+  addresses = (await db.scalars(sa.select(LoginThrottle).where(LoginThrottle.key.like('ip:%')).execution_options(populate_existing=True))).all()
+  assert [row.failures for row in addresses] == [1]  # the sign-in refunded its attempt; only the wrong proof remains
 
 
 @pytest.mark.usefixtures('bob')

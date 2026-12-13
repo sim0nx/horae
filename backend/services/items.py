@@ -231,7 +231,9 @@ async def store(
   return item
 
 
-async def store_message(session: AsyncSession, inbox: Collection, data: str, uid: str, summary: str, *, sender: DavPrincipal) -> Item:
+async def store_message(
+  session: AsyncSession, inbox: Collection, data: str, uid: str, summary: str, *, sender: DavPrincipal, settings: DavSettings
+) -> Item | None:
   """Put a scheduling message into an inbox (several messages may have the same UID); the oldest ones make room.
 
   Args:
@@ -241,11 +243,14 @@ async def store_message(session: AsyncSession, inbox: Collection, data: str, uid
     uid: UID of the event.
     summary: Summary of the event.
     sender: Who sends it.
+    settings: DAV settings (the flood limit of `services.quotas`).
 
   Returns:
-    The stored message.
+    The stored message, or None if the sender has used up the messages to this recipient for the day.
   """
-  seq = await lock_collection(session, inbox)
+  seq = await lock_collection(session, inbox)  # deliveries to one inbox run one after the other, so the count is exact
+  if not await quotas.note_delivery(session, sender, inbox.owner, settings):
+    return None
   item = Item(
     collection_id=inbox.id,
     name=f'{uuid.uuid4()}.ics',
@@ -310,15 +315,20 @@ async def move(session: AsyncSession, source: Collection, target: Collection, it
   await session.flush()
 
 
-async def copy_properties(session: AsyncSession, source: Item, target: Item) -> None:
+async def copy_properties(session: AsyncSession, source: Item, target: Item, usage: quotas.Usage) -> None:
   """Copy the dead properties of an object (COPY and MOVE keep them, RFC 4918 §9.8.2).
 
   Args:
     session: The database session.
     source: The copied object.
     target: The new object.
+    usage: What the owner stores; the properties are counted, as PROPPATCH counts them.
+
+  Raises:
+    DavError: 507 if the properties do not fit, before anything is copied.
   """
   rows = (await session.scalars(sa.select(DeadProperty).where(DeadProperty.item_id == source.id))).all()
+  usage.add(size=sum(len(row.value.encode()) for row in rows))
   session.add_all([DeadProperty(item_id=target.id, name=row.name, value=row.value) for row in rows])
   await session.flush()
 

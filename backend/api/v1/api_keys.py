@@ -288,6 +288,7 @@ async def user_keys(user_id: uuid.UUID, session: DbSession, _actor: UserManager)
     The keys, newest first.
   """
   user = await user_service.get_user(session, user_id)
+  user_service.ensure_can_manage(_actor, user)
   return [KeyOut.of(row) for row in await key_service.list_keys(session, user_id=user.id)]
 
 

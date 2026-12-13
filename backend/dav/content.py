@@ -7,6 +7,7 @@ from backend.db.models import CollectionKind
 from backend.ical import calendar as ical
 from backend.ical import contentlines, retrieval, vcard
 from backend.ical.contentlines import Component
+from backend.services import compute
 from backend.services.access import sees_details
 
 if TYPE_CHECKING:
@@ -35,6 +36,18 @@ class Content:
   tree: Component | None = None
 
 
+def _hidden(data: str, etag: str) -> Content:
+  # parsing, hiding the details and serialising again take time proportional to the object: in a thread, charged
+  # to the budget of the request, so that a page of large objects cannot pin the worker
+  with ical.charged():
+    tree = ical.parse_tree(data)
+    if not retrieval.is_private(tree):
+      return Content(data, etag, tree=tree)
+    hidden = retrieval.hide_details(tree)
+    # another representation needs another tag, or a cache could mix them up
+    return Content(contentlines.serialize(hidden), f'{etag}-busy', reduced=True, tree=hidden)
+
+
 async def load(ctx: 'Context', resource: 'Resource') -> Content:
   """The content of an object for the caller.
 
@@ -51,12 +64,7 @@ async def load(ctx: 'Context', resource: 'Resource') -> Content:
   mask: Privilege = await ctx.privileges(resource)
   if collection.kind == CollectionKind.ADDRESSBOOK or sees_details(ctx.caller, collection, mask):
     return Content(item.data, item.etag)
-  tree = ical.parse_tree(item.data)
-  if not retrieval.is_private(tree):
-    return Content(item.data, item.etag, tree=tree)
-  hidden = retrieval.hide_details(tree)
-  # another representation needs another tag, or a cache could mix them up
-  return Content(contentlines.serialize(hidden), f'{item.etag}-busy', reduced=True, tree=hidden)
+  return await compute.run(_hidden, item.data, item.etag)
 
 
 def media_type(resource: 'Resource') -> str:

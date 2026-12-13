@@ -375,13 +375,13 @@ async def my_identities(session: DbSession, principal: SessionPrincipal) -> list
 
 
 @router.delete('/me/oidc/{identity_id}', status_code=204)
-async def unlink_mine(identity_id: uuid.UUID, session: DbSession, principal: SessionPrincipal) -> None:
+async def unlink_mine(identity_id: uuid.UUID, session: DbSession, principal: ConfirmedPrincipal) -> None:
   """Disconnect an own provider account.
 
   Args:
     identity_id: The identity.
     session: The database session.
-    principal: The caller.
+    principal: The caller, confirmed a moment ago.
   """
   await oidc_accounts.unlink(session, principal, await user_service.get_user(session, principal.id), identity_id)
 

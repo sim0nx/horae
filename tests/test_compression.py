@@ -46,9 +46,9 @@ class Raw:
   content: bytes
 
 
-async def raw(client: httpx2.AsyncClient, method: str, url: str, accept_encoding: str, **headers: str) -> Raw:
+async def raw(client: httpx2.AsyncClient, method: str, url: str, accept_encoding: str, body: bytes = b'', **headers: str) -> Raw:
   """A request whose answer is returned as sent (the test client would decode it)."""
-  request = client.build_request(method, url, headers=headers | {'Accept-Encoding': accept_encoding})
+  request = client.build_request(method, url, content=body, headers=headers | {'Accept-Encoding': accept_encoding})
   response = await client.send(request, stream=True)
   body = b''.join([chunk async for chunk in response.aiter_raw()])
   await response.aclose()
@@ -71,7 +71,16 @@ async def test_dav_answers_are_compressed_as_negotiated(client: httpx2.AsyncClie
   gz = await raw(client, 'PROPFIND', '/dav/calendars/alice/', 'gzip, deflate', **auth)
   assert gz.headers['content-encoding'] == 'gzip'
   assert gzip.decompress(gz.content) == plain.content
-  assert int(gz.headers['content-length']) == len(gz.content)
+  assert 'content-length' not in gz.headers  # PROPFIND Depth 1 is streamed, and so is its compression
+
+  # an answer built whole (a report) gets the length of its compressed form
+  for number in range(10):
+    put = await client.put(f'/dav/calendars/alice/default/e{number}.ics', content=event(f'e{number}'), headers=auth | {'Content-Type': 'text/calendar'})
+    assert put.status_code == 201
+  sync = b'<D:sync-collection xmlns:D="DAV:"><D:sync-token/><D:sync-level>1</D:sync-level><D:prop><D:getetag/></D:prop></D:sync-collection>'
+  whole = await raw(client, 'REPORT', '/dav/calendars/alice/default/', 'gzip', sync, **(auth | {'Depth': '0'}))
+  assert whole.headers['content-encoding'] == 'gzip'
+  assert int(whole.headers['content-length']) == len(whole.content)
 
 
 async def test_calendar_objects_and_small_answers_are_not_compressed(client: httpx2.AsyncClient, db: AsyncSession) -> None:

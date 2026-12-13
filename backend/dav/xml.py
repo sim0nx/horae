@@ -2,7 +2,7 @@
 
 import dataclasses
 import re
-from collections.abc import Iterable
+from collections.abc import AsyncIterable, AsyncIterator, Iterable
 
 from lxml import etree
 
@@ -250,6 +250,7 @@ STATUS_LINES = {
   409: 'HTTP/1.1 409 Conflict',
   423: 'HTTP/1.1 423 Locked',
   424: 'HTTP/1.1 424 Failed Dependency',
+  500: 'HTTP/1.1 500 Internal Server Error',
   507: 'HTTP/1.1 507 Insufficient Storage',
 }
 
@@ -317,3 +318,29 @@ def multistatus(responses: Iterable[Element], *extra: Element) -> Element:
     The element.
   """
   return element(dav('multistatus'), *responses, *extra)
+
+
+_DECLARATION = b"<?xml version='1.0' encoding='utf-8'?>\n"
+_CLOSE = b'</D:multistatus>'
+
+
+async def streamed_multistatus(parts: AsyncIterable[list[Element]]) -> AsyncIterator[bytes]:
+  """A `DAV:multistatus` serialised part by part, as the parts arrive: never the whole document in memory.
+
+  Each part is serialised inside a multistatus of its own whose tags are then cut off, so the namespaces are declared
+  once at the top, as in a document serialised whole (lxml's incremental writer repeats them on every response).
+
+  Args:
+    parts: Lists of `DAV:response` elements.
+
+  Yields:
+    The document, bit by bit.
+  """
+  empty = etree.tostring(multistatus([]), encoding='utf-8')  # <D:multistatus xmlns:...="..."/>
+  yield _DECLARATION + empty.removesuffix(b'/>') + b'>'
+  async for nodes in parts:
+    if nodes:
+      text = etree.tostring(multistatus(nodes), encoding='utf-8')
+      # the start tag holds only the fixed namespace URIs, so its first '>' ends it
+      yield text[text.index(b'>') + 1 : -len(_CLOSE)]
+  yield _CLOSE

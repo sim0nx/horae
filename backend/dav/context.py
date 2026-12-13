@@ -3,8 +3,10 @@
 import dataclasses
 import re
 import uuid
+from collections.abc import AsyncIterator
 
 import fastapi
+import fastapi.responses
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.auth.principal import Principal
@@ -367,6 +369,26 @@ def document(node: Element, status: int = 207, headers: dict[str, str] | None = 
     The response.
   """
   return fastapi.Response(xml.to_bytes(node), status, headers, media_type=xml.MEDIA_TYPE)
+
+
+class SessionStream(fastapi.responses.StreamingResponse):
+  """A streamed answer that still reads from the database session of its request.
+
+  The dispatcher (`api.dav`) commits as usual, but closes the session only when the last byte is sent.
+  """
+
+
+def streamed_document(parts: AsyncIterator[list[Element]], headers: dict[str, str] | None = None) -> SessionStream:
+  """A 207 multistatus sent while its responses are still being produced.
+
+  Args:
+    parts: Lists of `DAV:response` elements; they may use the session of the request.
+    headers: Extra headers.
+
+  Returns:
+    The response.
+  """
+  return SessionStream(xml.streamed_multistatus(parts), 207, headers, media_type=xml.MEDIA_TYPE)
 
 
 def quoted(tag: str | None) -> str:

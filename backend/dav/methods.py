@@ -6,15 +6,17 @@ Locks, grants and bindings are in `backend.dav.control`, reports in `backend.dav
 import dataclasses
 import datetime as dt
 import email.utils
+import logging
 import urllib.parse
 import uuid
+from collections.abc import AsyncIterator
 
 import fastapi
 import fastapi.responses
 
 from backend.api import state as app_state
 from backend.dav import content, properties, resources, scheduling_post, xml
-from backend.dav.context import Context, document, quoted
+from backend.dav.context import Context, document, quoted, streamed_document
 from backend.dav.errors import DavError, calendar_condition, card_condition
 from backend.dav.privileges import Privilege
 from backend.dav.properties import PropRequest
@@ -26,6 +28,8 @@ from backend.ical import calendar as ical
 from backend.ical import freebusy, times
 from backend.services import access, audit, collections, compute, groups, items, quotas, scheduling, transfer
 from backend.services import freebusy as freebusy_service
+
+logger = logging.getLogger(__name__)
 
 DAV_CLASSES = '1, 2, 3, access-control, extended-mkcol, bind, calendar-access, calendar-schedule, calendar-auto-schedule, addressbook'
 CALENDAR_TYPES = frozenset({'text/calendar', 'application/octet-stream', ''})
@@ -370,11 +374,24 @@ async def propfind(ctx: Context) -> fastapi.Response:
   async def described(member: Resource) -> Element:
     return xml.response(member.url, await properties.read(ctx, member, request), minimal=minimal)
 
-  nodes = [] if without_root else [await described(resource)]
-  if depth == '1':
-    async for part in resources.member_parts(ctx.session, ctx.caller, resource):
-      nodes += [await described(member) for member in part]
-  return document(xml.multistatus(nodes), headers={'Preference-Applied': 'return=minimal'} if minimal else None)
+  first = [] if without_root else [await described(resource)]  # before the answer starts: its errors are still errors
+  headers = {'Preference-Applied': 'return=minimal'} if minimal else None
+  if depth != '1':
+    return document(xml.multistatus(first), headers=headers)
+
+  async def parts() -> AsyncIterator[list[Element]]:
+    # the members are described while the answer is sent, part by part: a collection may hold more objects than fit
+    # into memory as one XML tree
+    yield first
+    try:
+      async for part in resources.member_parts(ctx.session, ctx.caller, resource):
+        yield [await described(member) for member in part]
+    except Exception:
+      # the status line is sent already: end with a well-formed document that says the answer is incomplete
+      logger.exception('PROPFIND of %s failed while its answer was sent', resource.url)
+      yield [xml.status_response(resource.url, 500)]
+
+  return streamed_document(parts(), headers)
 
 
 async def proppatch(ctx: Context) -> fastapi.Response:

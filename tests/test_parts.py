@@ -1,6 +1,7 @@
 """Collections are loaded bit by bit; locks and private properties in the web interface and the DAV tree."""
 
 import datetime as dt
+from typing import Any
 
 import fastapi
 import httpx2
@@ -9,6 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.auth.permissions import BuiltinRole
+from backend.dav import properties
 from backend.db.models import Collection, Item
 from backend.services import items, users
 from tests.conftest import act_as, make_user
@@ -50,6 +52,47 @@ async def test_nothing_is_lost_between_the_parts(alice: Dav, db: AsyncSession) -
   book = (await db.scalars(sa.select(Collection).where(Collection.name == 'default').limit(1))).one()
   parts = [len(part) async for part in items.in_parts(db, Item.collection_id == book.id)]
   assert parts == [3, 3, 3, 1]
+
+
+PROPFIND = '<D:propfind><D:prop><D:getetag/><D:displayname/></D:prop></D:propfind>'
+
+
+@pytest.mark.usefixtures('small_parts')
+async def test_a_collection_is_listed_while_the_answer_is_sent(alice: Dav) -> None:
+  # PROPFIND Depth 1 sends its members part by part instead of building one tree of the whole collection
+  names = [f'e{number:02}' for number in range(10)]
+  for name in names:
+    assert (await alice.put(f'{CALENDAR}{name}.ics', event(name))).status == 201
+
+  answer = await alice.request('PROPFIND', CALENDAR, PROPFIND, Depth='1')
+  assert answer.status == 207
+  assert 'content-length' not in answer.headers  # sent as it is produced
+  assert answer.hrefs == [CALENDAR, *[f'{CALENDAR}{name}.ics' for name in names]]
+  assert answer.text.count('xmlns:D="DAV:"') == 1  # the namespaces are declared once, as in a document built whole
+  assert len([tag for tag in answer.texts('/D:multistatus/D:response/D:propstat/D:prop/D:getetag') if tag]) == 10  # one per object
+
+  minimal = await alice.request('PROPFIND', CALENDAR, PROPFIND, Depth='1', Prefer='return=minimal, depth-noroot')
+  assert (minimal.headers['preference-applied'], minimal.hrefs[0]) == ('return=minimal', f'{CALENDAR}e00.ics')
+
+
+@pytest.mark.usefixtures('small_parts')
+async def test_a_failure_while_listing_ends_with_a_well_formed_answer(alice: Dav, monkeypatch: pytest.MonkeyPatch) -> None:
+  for number in range(10):
+    assert (await alice.put(f'{CALENDAR}e{number:02}.ics', event(f'e{number:02}'))).status == 201
+  real = properties.read
+
+  async def failing(ctx: Any, resource: Any, *args: Any, **kwargs: Any) -> Any:
+    if resource.url.endswith('e05.ics'):
+      raise RuntimeError('broken')
+    return await real(ctx, resource, *args, **kwargs)
+
+  monkeypatch.setattr(properties, 'read', failing)
+  answer = await alice.request('PROPFIND', CALENDAR, PROPFIND, Depth='1')
+  # the status line was sent before the failure: the document still ends properly and says it is incomplete
+  assert answer.status == 207
+  assert answer.hrefs[-1] == CALENDAR
+  assert answer.texts('/D:multistatus/D:response/D:status')[-1] == 'HTTP/1.1 500 Internal Server Error'
+  assert f'{CALENDAR}e05.ics' not in answer.hrefs
 
 
 async def test_the_size_of_a_part_is_limited(alice: Dav, db: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> None:

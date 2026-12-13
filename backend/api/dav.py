@@ -1,16 +1,17 @@
 """HTTP entry points of the DAV server: `/dav/` (only for accounts) and the well-known URLs."""
 
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable
 
 import fastapi
 import sqlalchemy.exc
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import RedirectResponse
 
 from backend.api import state as app_state
 from backend.api.problems import Problem
 from backend.dav import auth, control, methods, reports, resources, urls, xml
-from backend.dav.context import Context
+from backend.dav.context import Context, SessionStream
 from backend.dav.errors import DavError
 from backend.db.engine import Database
 
@@ -60,34 +61,56 @@ def error_response(error: DavError) -> fastapi.Response:
 
 
 async def _run(request: fastapi.Request, database: Database, body: bytes) -> fastapi.Response:
-  async with database.session() as session:
-    try:
-      login = await auth.authenticate(request, session)
-      request.state.principal = login.principal
-      ctx = Context(request, session, app_state.settings(request), login.caller, body)
-      response = await _handler(request)(ctx)
-      if response.status_code < 400:
-        await session.commit()
-      else:
-        await session.rollback()
-    except DavError as exc:
+  session = database.session()
+  try:
+    response = await _answer(request, session, body)
+  except BaseException:
+    await session.close()
+    raise
+  if isinstance(response, SessionStream) and response.status_code < 400:
+    # the body is still being produced from the session: it closes with the last byte
+    response.body_iterator = _closing(response.body_iterator, session)
+  else:
+    await session.close()
+  return response
+
+
+async def _closing(chunks: AsyncIterable[str | bytes | memoryview], session: AsyncSession) -> AsyncIterator[str | bytes | memoryview]:
+  try:
+    async for chunk in chunks:
+      yield chunk
+  finally:
+    await session.close()
+
+
+async def _answer(request: fastapi.Request, session: AsyncSession, body: bytes) -> fastapi.Response:
+  try:
+    login = await auth.authenticate(request, session)
+    request.state.principal = login.principal
+    ctx = Context(request, session, app_state.settings(request), login.caller, body)
+    response = await _handler(request)(ctx)
+    if response.status_code < 400:
+      await session.commit()
+    else:
       await session.rollback()
-      return error_response(exc)
-    except Problem as exc:
-      await session.rollback()
-      headers = {'Retry-After': str(exc.extensions['retry_after'])} if 'retry_after' in exc.extensions else {}
-      return error_response(DavError(exc.status, exc.detail or exc.title, headers=headers))
-    except sqlalchemy.exc.IntegrityError:
-      # two requests created the same name or grant at the same time; the second one lost
-      await session.rollback()
-      logger.warning('conflicting write on %s %s', request.method, request.url.path)
-      return error_response(DavError(409, 'another request changed this resource at the same time'))
-    except sqlalchemy.exc.DataError:  # e.g. a NUL character in the user name
-      await session.rollback()
-      return error_response(DavError(400, 'a value is not possible here'))
-    except BaseException:
-      await session.rollback()
-      raise
+  except DavError as exc:
+    await session.rollback()
+    return error_response(exc)
+  except Problem as exc:
+    await session.rollback()
+    headers = {'Retry-After': str(exc.extensions['retry_after'])} if 'retry_after' in exc.extensions else {}
+    return error_response(DavError(exc.status, exc.detail or exc.title, headers=headers))
+  except sqlalchemy.exc.IntegrityError:
+    # two requests created the same name or grant at the same time; the second one lost
+    await session.rollback()
+    logger.warning('conflicting write on %s %s', request.method, request.url.path)
+    return error_response(DavError(409, 'another request changed this resource at the same time'))
+  except sqlalchemy.exc.DataError:  # e.g. a NUL character in the user name
+    await session.rollback()
+    return error_response(DavError(400, 'a value is not possible here'))
+  except BaseException:
+    await session.rollback()
+    raise
   return response
 
 

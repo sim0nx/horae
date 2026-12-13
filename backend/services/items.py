@@ -5,8 +5,10 @@ lock (PostgreSQL) or the write lock (SQLite), so concurrent writes to one collec
 checks (ETag, UID conflict) see the final state.
 """
 
+import dataclasses
 import datetime as dt
 import hashlib
+import urllib.parse
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
@@ -345,26 +347,71 @@ def sync_token(collection: Collection) -> str:
   return f'data:,{collection.id}/{collection.sync_seq}'
 
 
-def parse_sync_token(collection: Collection, token: str) -> int:
-  """The change number of a sync token.
+@dataclasses.dataclass(frozen=True, slots=True)
+class SyncPosition:
+  """How far a client has synchronised a collection.
+
+  One change number can cover many members (an import stores all its objects under one), so a truncated
+  `sync-collection` answer must be able to stop inside it (RFC 6578 §3.6): changes are ordered by number and then by
+  name, in byte order, and `name` is the last member of change `seq` already reported.
+
+  Attributes:
+    seq: Every change up to this number was reported, or, with `name`, every change before it.
+    name: Within change `seq`, the members up to this name were reported; None if all of them were.
+  """
+
+  seq: int
+  name: str | None = None
+
+
+def sync_token_at(collection: Collection, position: SyncPosition) -> str:
+  """The `DAV:sync-token` of a position, also inside one change.
+
+  Args:
+    collection: The collection.
+    position: How far the answer went.
+
+  Returns:
+    An absolute URI.
+  """
+  if position.name is None:
+    return f'data:,{collection.id}/{position.seq}'
+  return f'data:,{collection.id}/{position.seq}/{urllib.parse.quote(position.name, safe="")}'
+
+
+def parse_sync_token(collection: Collection, token: str) -> SyncPosition:
+  """The position of a sync token.
 
   Args:
     collection: The collection.
     token: A token from an earlier response.
 
   Returns:
-    The number.
+    The position.
 
   Raises:
     DavError: 403 `valid-sync-token` for a foreign, future or forgotten token.
   """
+  invalid = DavError(403, 'the sync token is not valid any more', dav('valid-sync-token'))
   prefix = f'data:,{collection.id}/'
-  number = token.removeprefix(prefix)
-  if token.startswith(prefix) and number.isascii() and number.isdigit() and len(number) < 19:
-    seq = int(number)
+  if not token.startswith(prefix):
+    raise invalid
+  number, inside, quoted = token.removeprefix(prefix).partition('/')
+  if not (number.isascii() and number.isdigit() and len(number) < 19):
+    raise invalid
+  seq = int(number)
+  if not inside:
     if collection.sync_floor <= seq <= collection.sync_seq:
-      return seq
-  raise DavError(403, 'the sync token is not valid any more', dav('valid-sync-token'))
+      return SyncPosition(seq)
+    raise invalid
+  try:
+    name = urllib.parse.unquote(quoted, errors='strict')
+  except UnicodeDecodeError as exc:
+    raise invalid from exc
+  # inside a change, its removals must still be known: pruning forgets every removal up to `sync_floor`
+  if name and len(name) <= MAX_ITEM_NAME_LENGTH and collection.sync_floor < seq <= collection.sync_seq:
+    return SyncPosition(seq, name)
+  raise invalid
 
 
 async def prune_tombstones(session: AsyncSession, older_than_days: int) -> int:

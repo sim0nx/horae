@@ -9,6 +9,8 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 
 import fastapi
 import sqlalchemy as sa
+from sqlalchemy import orm
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.dav import content, properties, resources, urls, xml
 from backend.dav.context import Context, document
@@ -456,10 +458,23 @@ async def addressbook_multiget(ctx: Context, resource: Resource, root: Element) 
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class _Change:
-  # an object (id and size), or the name of a removed one
+  # an object (id and size), or a removed one; a name is either, never both (storing removes the tombstone)
   seq: int
+  name: str
   item: tuple[uuid.UUID, int] | None = None
-  removed: str | None = None
+  removed: bool = False
+
+
+def _bytewise(session: AsyncSession, column: orm.QueryableAttribute[str]) -> sa.ColumnElement[str]:
+  # names compare by their bytes, as Python compares the strings: PostgreSQL's "C" collation, SQLite's default
+  return column.collate('C') if session.get_bind().dialect.name == 'postgresql' else column.expression
+
+
+def _after(session: AsyncSession, seq: orm.QueryableAttribute[int], name: orm.QueryableAttribute[str], position: items.SyncPosition) -> sa.ColumnElement[bool]:
+  # the changes after a position, in the order of (change number, name)
+  if position.name is None:
+    return seq > position.seq
+  return sa.or_(seq > position.seq, sa.and_(seq == position.seq, _bytewise(session, name) > position.name))
 
 
 async def sync_collection(ctx: Context, resource: Resource, root: Element) -> fastapi.Response:
@@ -483,7 +498,7 @@ async def sync_collection(ctx: Context, resource: Resource, root: Element) -> fa
   if level not in {'1', 'infinite', 'infinity'}:
     raise DavError(400, 'invalid sync-level')
   token = xml.text_of(xml.child(root, dav('sync-token')))
-  since = items.parse_sync_token(collection, token) if token else 0
+  since = items.parse_sync_token(collection, token) if token else items.SyncPosition(0)
 
   limit = ctx.settings.dav.max_results
   node = xml.child(root, dav('limit'))
@@ -491,25 +506,39 @@ async def sync_collection(ctx: Context, resource: Resource, root: Element) -> fa
   if (number := _number(wanted)) is not None and number > 0:
     limit = min(limit, number)
 
-  changed = sa.select(Item.id, Item.size, Item.seq).where(Item.collection_id == collection.id, Item.seq > since).order_by(Item.seq, Item.id).limit(limit + 1)
-  rows: list[_Change] = [_Change(row.seq, item=(row.id, row.size)) for row in (await ctx.session.execute(changed)).all()]
+  # in the order of (change number, name), so that a truncated answer can stop inside one change (RFC 6578 §3.6)
+  session = ctx.session
+  changed = (
+    sa.select(Item.id, Item.size, Item.seq, Item.name)
+    .where(Item.collection_id == collection.id, _after(session, Item.seq, Item.name, since))
+    .order_by(Item.seq, _bytewise(session, Item.name))
+    .limit(limit + 1)
+  )
+  rows: list[_Change] = [_Change(row.seq, row.name, item=(row.id, row.size)) for row in (await session.execute(changed)).all()]
   if token:  # an initial sync has nothing to remove; later ones also name what came and went in between (RFC 6578 §3.5.2)
-    query = sa.select(Tombstone).where(Tombstone.collection_id == collection.id, Tombstone.seq > since)
-    rows += [_Change(row.seq, removed=row.name) for row in (await ctx.session.scalars(query.order_by(Tombstone.seq).limit(limit + 1))).all()]
-  rows.sort(key=lambda row: row.seq)
+    removed = (
+      sa.select(Tombstone.seq, Tombstone.name)
+      .where(Tombstone.collection_id == collection.id, _after(session, Tombstone.seq, Tombstone.name, since))
+      .order_by(Tombstone.seq, _bytewise(session, Tombstone.name))
+      .limit(limit + 1)
+    )
+    rows += [_Change(row.seq, row.name, removed=True) for row in (await session.execute(removed)).all()]
+  rows.sort(key=lambda row: (row.seq, row.name))
 
   answer = _Answer(ctx, PropRequest.of(root))
-  latest = collection.sync_seq
   for row in rows[:limit]:
-    if row.removed is not None:
-      answer.nodes.append(xml.status_response(resource.url + urls.quote(row.removed), 404))
-  async for part in items.by_id(ctx.session, [row.item for row in rows[:limit] if row.item is not None]):
+    if row.removed:
+      answer.nodes.append(xml.status_response(resource.url + urls.quote(row.name), 404))
+  async for part in items.by_id(session, [row.item for row in rows[:limit] if row.item is not None]):
     for item in part:
       await answer.add(resources.object_in(resource, item.name, item))
   if len(rows) > limit:
-    latest = rows[limit - 1].seq
+    last = rows[limit - 1]
+    reached = items.SyncPosition(last.seq, last.name)
     answer.truncated(resource.url)
-  return answer.document(element(dav('sync-token'), text=f'data:,{collection.id}/{latest}'))
+  else:
+    reached = items.SyncPosition(collection.sync_seq)
+  return answer.document(element(dav('sync-token'), text=items.sync_token_at(collection, reached)))
 
 
 # --- principals ---------------------------------------------------------------------------------------------------------

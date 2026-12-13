@@ -8,6 +8,7 @@ import type { Group, GroupMember, ServiceAccount, UserList } from '@/api/types'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import CreateCollectionDialog from '@/components/CreateCollectionDialog.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import NameAvatar from '@/components/NameAvatar.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import { colorOf } from '@/composables/calendar'
 import { useFormat } from '@/composables/format'
@@ -175,7 +176,7 @@ async function removeMember(group: Group, member: GroupMember): Promise<void> {
 <template>
   <page-header :title="t('admin.groups.title')" :subtitle="t('admin.groups.subtitle')">
     <template #actions>
-      <v-btn color="primary" @click="openEdit(null)">{{ t('admin.groups.create') }}</v-btn>
+      <v-btn color="primary" :prepend-icon="mdiPlus" @click="openEdit(null)">{{ t('admin.groups.create') }}</v-btn>
     </template>
   </page-header>
 
@@ -187,7 +188,7 @@ async function removeMember(group: Group, member: GroupMember): Promise<void> {
       <template #[`item.created_at`]="{ value }">{{ date(value) }}</template>
       <template #[`item.actions`]="{ item }">
         <v-btn variant="text" size="small" @click="memberFor = item">{{ t('admin.groups.addMember') }}</v-btn>
-        <v-btn :icon="mdiPencil" variant="text" size="small" :aria-label="t('common.save')" @click="openEdit(item)" />
+        <v-btn :icon="mdiPencil" variant="text" size="small" :aria-label="t('common.edit')" @click="openEdit(item)" />
         <v-btn :icon="mdiDelete" variant="text" color="error" size="small" :aria-label="t('common.delete')" @click="toDelete = item" />
       </template>
       <template #expanded-row="{ columns, item }">
@@ -197,6 +198,7 @@ async function removeMember(group: Group, member: GroupMember): Promise<void> {
             <p v-if="!item.members.length" class="text-medium-emphasis">{{ t('admin.groups.noMembers') }}</p>
             <div class="d-flex flex-wrap ga-2">
               <v-chip v-for="member in item.members" :key="member.id" closable @click:close="removeMember(item, member)">
+                <name-avatar :name="member.label" :size="22" class="mr-2 ml-n2" />
                 {{ member.label }}
                 <span v-if="member.service_account_id" class="text-medium-emphasis ml-1">({{ t('admin.memberKinds.service_account') }})</span>
               </v-chip>

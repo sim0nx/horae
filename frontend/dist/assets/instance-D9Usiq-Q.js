@@ -1,0 +1,1 @@
+import{I as e,la as t,wi as n}from"./index-CrYiKSsr.js";var r=n(`instance`,()=>{let n=t(null);async function r(){return n.value??=await e.get(`/instance`),n.value}return{instance:n,load:r}});export{r as t};

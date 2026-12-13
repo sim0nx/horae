@@ -11,7 +11,6 @@ const { t } = useI18n()
 const auth = useAuthStore()
 const notify = useNotifyStore()
 
-const current = ref('')
 const next = ref('')
 const repeat = ref('')
 const busy = ref(false)
@@ -23,8 +22,8 @@ async function changePassword(): Promise<void> {
   busy.value = true
   error.value = ''
   try {
-    await api.put('/me/password', { current_password: current.value, new_password: next.value })
-    current.value = next.value = repeat.value = ''
+    await api.put('/me/password', { new_password: next.value })
+    next.value = repeat.value = ''
     notify.success(t('profile.password.changed'))
     await auth.refresh() // clears a password_change restriction
   } catch (err) {
@@ -65,7 +64,6 @@ async function changePassword(): Promise<void> {
         <v-form @submit.prevent="changePassword">
           <!-- hidden username field so password managers file the new password under the right account -->
           <input type="text" name="username" autocomplete="username" :value="auth.me?.email" hidden readonly />
-          <v-text-field v-model="current" :label="requiredLabel(t('profile.password.current'))" type="password" autocomplete="current-password" class="mb-2" />
           <v-text-field v-model="next" :label="requiredLabel(t('profile.password.new'))" type="password" autocomplete="new-password" class="mb-2" />
           <v-text-field
             v-model="repeat"
@@ -75,7 +73,7 @@ async function changePassword(): Promise<void> {
             :error-messages="mismatch ? [t('profile.password.mismatch')] : []"
             class="mb-2"
           />
-          <v-btn type="submit" color="primary" :loading="busy" :disabled="!current || !next || next !== repeat">{{ t('profile.password.submit') }}</v-btn>
+          <v-btn type="submit" color="primary" :loading="busy" :disabled="!next || next !== repeat">{{ t('profile.password.submit') }}</v-btn>
         </v-form>
       </v-col>
     </v-row>

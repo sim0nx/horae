@@ -6,25 +6,35 @@ import { useDisplay } from 'vuetify'
 
 import { api, errorMessage } from '@/api/client'
 import type { Answer, Attendee, CalendarEvent, Collection, DavPrincipal, EventStatus, FreeBusy, Occurrence, Visibility } from '@/api/types'
+import CollectionSelect from '@/components/CollectionSelect.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import DateField from '@/components/DateField.vue'
+import NameAvatar from '@/components/NameAvatar.vue'
 import PrincipalPicker from '@/components/PrincipalPicker.vue'
-import { addDays, momentIn, parseIsoDate, shiftWallClock } from '@/composables/calendar'
+import { addDays, colorOf, momentIn, parseIsoDate, shiftWallClock } from '@/composables/calendar'
 import { isoDate, isoDateTime } from '@/composables/format'
 import { requiredLabel } from '@/composables/required'
+import { useCollectionsStore } from '@/stores/collections'
 import { useInstanceStore } from '@/stores/instance'
 import { useNotifyStore } from '@/stores/notify'
 import EventDetails from '@/views/calendar/EventDetails.vue'
 import RecurrenceField from '@/views/calendar/RecurrenceField.vue'
 
 /** Create or change an event, or answer an invitation. Events the user may not change are only shown. */
-const props = defineProps<{ occurrence: Occurrence | null; start: Date; allDay: boolean; calendars: Collection[] }>()
+const props = defineProps<{
+  occurrence: Occurrence | null
+  start: Date
+  allDay: boolean
+  calendars: Collection[]
+  invite?: { email: string; name: string } | null
+}>()
 const open = defineModel<boolean>({ required: true })
 const emit = defineEmits<{ changed: [] }>()
 
 const { t } = useI18n()
 const notify = useNotifyStore()
 const instance = useInstanceStore()
+const store = useCollectionsStore()
 const { xs } = useDisplay()
 
 const LAST_CALENDAR_KEY = 'horae.last-calendar'
@@ -93,7 +103,7 @@ function emptyForm(): Form {
     status: 'confirmed',
     categories: [],
     alarms: [],
-    attendees: [],
+    attendees: props.invite ? [{ ...props.invite, optional: false }] : [],
   }
 }
 
@@ -231,6 +241,21 @@ async function checkAvailability(value: string): Promise<void> {
   }
 }
 
+/** What the answers add up to, once all are known. */
+const summary = computed(() => {
+  const rows = form.value?.attendees ?? []
+  const states = rows.map((item) => availability.value[item.email])
+  if (!rows.length || states.some((state) => state === undefined)) return null
+  const names = (state: string): string =>
+    rows
+      .filter((item) => availability.value[item.email] === state)
+      .map((item) => item.name || item.email)
+      .join(', ')
+  if (names('busy')) return { type: 'warning' as const, text: t('calendar.availability.someBusy', { names: names('busy') }) }
+  if (names('unknown')) return { type: 'info' as const, text: t('calendar.availability.someUnknown', { names: names('unknown') }) }
+  return { type: 'success' as const, text: t('calendar.availability.allFree') }
+})
+
 // --- save, delete, answer --------------------------------------------------------------------------------------------
 async function run(action: () => Promise<unknown>, message: string): Promise<void> {
   busy.value = true
@@ -300,6 +325,11 @@ function answer(status: Answer): Promise<void> {
   if (!shown) return Promise.resolve()
   return run(() => api.post(`/events/${shown.item_id}/answer`, { status, key: key.value }), t('calendar.answered'))
 }
+/** In which calendar an existing event is, and whose that is. */
+const home = computed(() => {
+  const item = store.calendars.find((row) => row.id === event.value?.collection_id)
+  return item ? { color: colorOf(item), text: item.is_owner ? item.display_name : `${item.display_name} · ${item.owner.display_name}` } : null
+})
 const deletable = computed(() => event.value?.can_edit || event.value?.can_answer)
 const heading = computed(() =>
   event.value ? event.value.summary || t('calendar.untitled') : props.occurrence ? props.occurrence.summary : t('calendar.create'),
@@ -320,6 +350,7 @@ function alarmText(minutes: number): string {
     <v-card>
       <v-card-title class="d-flex align-center pt-4">
         <span class="flex-grow-1 text-truncate">{{ heading }}</span>
+        <span v-if="home" class="event-form__home"><span class="side-item__color" :style="{ background: home.color }" />{{ home.text }}</span>
         <v-btn :icon="mdiClose" variant="text" size="small" :aria-label="t('common.close')" @click="open = false" />
       </v-card-title>
       <v-card-text>
@@ -344,14 +375,7 @@ function alarmText(minutes: number): string {
 
         <v-form v-if="form" id="event-form" class="pt-1" @submit.prevent="save">
           <v-text-field v-model="form.summary" :label="requiredLabel(t('calendar.form.summary'))" maxlength="1000" autofocus />
-          <v-select
-            v-if="!event"
-            v-model="form.collectionId"
-            :items="calendars"
-            :item-title="(item: Collection) => (item.is_owner ? item.display_name : `${item.display_name} (${item.owner.display_name})`)"
-            item-value="id"
-            :label="t('calendar.form.calendar')"
-          />
+          <collection-select v-if="!event" v-model="form.collectionId" :items="calendars" :label="t('calendar.form.calendar')" />
           <v-checkbox v-model="form.allDay" :label="t('calendar.form.allDay')" density="compact" hide-details class="mb-2" />
           <div class="event-form__times">
             <date-field
@@ -402,7 +426,7 @@ function alarmText(minutes: number): string {
             <tbody>
               <tr v-for="attendee in form.attendees" :key="attendee.email">
                 <td>
-                  {{ attendee.name || attendee.email }}
+                  <name-avatar :name="attendee.name || attendee.email" :size="26" class="mr-2" />{{ attendee.name || attendee.email }}
                   <span v-if="attendee.email === event?.organizer?.email" class="text-medium-emphasis">({{ t('calendar.form.organizer') }})</span>
                 </td>
                 <td>
@@ -431,6 +455,7 @@ function alarmText(minutes: number): string {
               </tr>
             </tbody>
           </v-table>
+          <v-alert v-if="summary" :type="summary.type" variant="tonal" density="compact" class="mb-4" :text="summary.text" />
 
           <v-textarea v-model="form.description" :label="t('calendar.form.description')" rows="3" auto-grow maxlength="20000" />
           <v-expansion-panels variant="accordion" flat>
@@ -494,6 +519,15 @@ function alarmText(minutes: number): string {
 </template>
 
 <style scoped>
+.event-form__home {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 12px;
+  font-size: 0.85rem;
+  font-weight: 400;
+  opacity: 0.85;
+}
 .event-form__times {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));

@@ -1,9 +1,6 @@
 // English UI strings.
 
 export default {
-  app: {
-    title: 'horae',
-  },
   common: {
     cancel: 'Cancel',
     close: 'Close',
@@ -21,6 +18,7 @@ export default {
     pickDate: 'Choose a date',
     enterEach: 'Press Enter after each',
     edit: 'Edit',
+    details: 'Show everything',
   },
   nav: {
     main: 'Calendar',
@@ -43,6 +41,7 @@ export default {
     collapse: 'Collapse navigation',
     expand: 'Expand navigation',
     menu: 'Menu',
+    calendars: 'Calendars',
     account: 'Account menu',
   },
   theme: {
@@ -52,6 +51,7 @@ export default {
     dark: 'dark',
   },
   login: {
+    tagline: 'Calendars and contacts',
     welcome: 'Welcome back',
     subtitle: 'Sign in to your calendars and contacts',
     mfaIntroShort: 'One more step to verify it is you',
@@ -85,8 +85,20 @@ export default {
       email_in_use: 'Another account already uses this e-mail address.',
       identity_in_use: 'This provider account is already linked to another user.',
       oidc_not_allowed: 'Single sign-on is not allowed for this account.',
+      other_account: 'You signed in with an account that is not linked to this user. Nothing was confirmed.',
+      not_fresh: 'The identity provider did not ask you to sign in again, so nothing was confirmed. Confirm in another way, or ask an administrator.',
       generic: 'Single sign-on failed ({code}).',
     },
+  },
+  confirmation: {
+    title: 'Confirm that it is you',
+    intro: 'This change would outlast your session. The confirmation holds for five minutes.',
+    none: 'Your account has no way to confirm. Ask an administrator to reset your password.',
+    code: 'Code from the authenticator app',
+    webauthnText: 'Use your security key or passkey.',
+    oidcText: 'You sign in at your provider again and return to this page. Then repeat the change; what you entered here is lost.',
+    signInAgain: 'Sign in again',
+    methods: { password: 'Password', totp: 'App code', webauthn: 'Security key', oidc: 'Single sign-on' },
   },
   restriction: {
     password_change: 'You must set a new password before you can continue.',
@@ -102,6 +114,12 @@ export default {
     more: '+{n} more',
     untitled: '(no title)',
     nothing: 'Nothing planned in this period.',
+    open: 'Open',
+    dial: '{day} on a 24-hour dial, {n} events with a time',
+    count: 'nothing planned | {n} event | {n} events',
+    people: '{n} invited, {yes} accepted',
+    nextFree: 'Next free time',
+    noFree: 'none between 08:00 and 18:00',
     recurring: 'Repeats',
     private: 'Private',
     reduced: 'Only the time of this event is visible to you.',
@@ -131,7 +149,14 @@ export default {
     },
     answer: { accepted: 'Accept', tentative: 'Maybe', declined: 'Decline' },
     answers: { 'needs-action': 'not answered yet', accepted: 'accepted', tentative: 'maybe', declined: 'declined', delegated: 'delegated' },
-    availability: { free: 'free', busy: 'busy', unknown: 'unknown' },
+    availability: {
+      free: 'free',
+      busy: 'busy',
+      unknown: 'unknown',
+      allFree: 'Everybody is free at this time.',
+      someBusy: 'Not free at this time: {names}',
+      someUnknown: 'It is not known whether these are free: {names}',
+    },
     status: { confirmed: 'Confirmed', tentative: 'Tentative', cancelled: 'Cancelled' },
     visibility: {
       public: 'Everybody with access to the calendar sees the details',
@@ -197,6 +222,8 @@ export default {
     allBooks: 'All address books',
     none: 'No contacts yet.',
     noMatch: 'No contact matches.',
+    invite: 'Invite to a meeting',
+    back: 'All contacts',
     saved: 'Contact saved.',
     deleted: 'Contact deleted.',
     deleteText: 'Delete {name}?',
@@ -226,7 +253,13 @@ export default {
     createTitle: 'New calendar or address book',
     own: 'Yours',
     shared: 'Shared with you',
+    general: 'For all of them',
+    generalHint: 'Invitations, sharing everything',
+    back: 'All calendars and address books',
     kind: 'Kind',
+    allKinds: 'Both',
+    mine: 'yours',
+    ofOwner: 'of {name}',
     kinds: { calendar: 'Calendar', addressbook: 'Address book' },
     entries: { calendar: 'no entries | {n} entry | {n} entries', addressbook: 'no contacts | {n} contact | {n} contacts' },
     size: 'Entries',
@@ -277,6 +310,7 @@ export default {
     saved: 'Access saved.',
     removed: 'Access withdrawn.',
     invitesOnly: 'May send invitations',
+    private: 'Private entries show only as busy to everybody else.',
     inherited: 'through "Share everything"',
     grantees: { principal: 'A person, group, room or resource', authenticated: 'Everybody with an account' },
     levels: { 'free-busy': 'Only free or busy', read: 'Read', write: 'Read and write', manage: 'Manage and share', custom: 'Custom' },
@@ -305,7 +339,6 @@ export default {
     kinds: { individual: 'person', group: 'group', room: 'room', resource: 'resource', service: 'service account' },
   },
   setup: {
-    title: 'Connect devices',
     subtitle: 'Use your calendars and contacts in the applications you already have',
     account: 'Your account',
     server: 'Server address (CalDAV and CardDAV)',
@@ -349,9 +382,10 @@ export default {
   },
   profile: {
     title: 'Profile',
-    subtitle: 'Your account, second factors, app passwords and sessions',
+    subtitle: 'Your account, devices, app passwords, second factors and sessions',
     tabs: {
       account: 'Account',
+      devices: 'Connect devices',
       security: 'Second factors',
       apiKeys: 'App passwords',
       sessions: 'Sessions',
@@ -365,7 +399,6 @@ export default {
     },
     password: {
       title: 'Change password',
-      current: 'Current password',
       new: 'New password',
       repeat: 'Repeat new password',
       mismatch: 'The passwords do not match',
@@ -373,12 +406,9 @@ export default {
       changed: 'Password changed. Your other sessions were signed out.',
       submit: 'Change password',
     },
-    reauth: {
-      intro: 'Enter your current password to continue. Leave it empty if your account has no password (single sign-on only).',
-      password: 'Current password',
-    },
     totp: {
       title: 'Authenticator app',
+      removeText: 'Codes of this app no longer work for signing in.',
       enabled: 'An authenticator app is set up.',
       disabled: 'No authenticator app is set up.',
       setUp: 'Set up',
@@ -392,10 +422,12 @@ export default {
     recovery: {
       title: 'Recovery codes',
       intro: 'Single-use codes for when your other factors are unavailable.',
+      regenerateText: 'The present recovery codes stop working.',
       regenerate: 'Generate new codes',
       shownOnce: 'Store these codes somewhere safe. They are shown only once; older codes no longer work.',
     },
     webauthn: {
+      removeText: 'This key no longer works for signing in.',
       title: 'Security keys',
       add: 'Add security key',
       name: 'Name for this key',
@@ -494,6 +526,8 @@ export default {
       enabled: 'User enabled.',
       resetPassword: 'Reset password',
       resetDone: 'Password reset.',
+      resetKeys: 'Also revoke all app passwords',
+      resetKeysHint: 'For an account that was taken over: all devices of the user have to be set up again.',
       delete: 'Delete user',
       deleteWarning:
         'This permanently deletes the user, their sessions, second factors, app passwords, calendars and address books. Audit entries keep their e-mail as a label.',
@@ -571,7 +605,7 @@ export default {
       users: 'Users',
       blocked: '{n} blocked',
       resources: 'Rooms and resources',
-      groups: '{n} groups of users',
+      groups: 'no groups of users | {n} group of users | {n} groups of users',
       calendars: 'Calendars',
       events: 'Events',
       tasks: '{n} tasks',
@@ -623,7 +657,7 @@ export default {
       subtitle: 'Security policies and single sign-on role mappings',
       security: 'Security',
       requireMfa: 'Require a second factor for every password login',
-      requireMfaHint: 'Users without a second factor must set one up at their next login. Single sign-on logins are not affected.',
+      requireMfaHint: 'Users without a second factor must set one up at their next login. Single sign-on counts as one: the provider is responsible for it.',
       saved: 'Settings saved.',
       mappings: 'Single sign-on role mappings',
       mappingsIntro: 'Users signing in with single sign-on get these roles when the roles claim contains the value. Roles are synchronised at every login.',

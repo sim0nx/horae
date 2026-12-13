@@ -8,7 +8,6 @@ import { api, API_BASE, errorMessage } from '@/api/client'
 import type { Collection, ImportResult } from '@/api/types'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import CopyField from '@/components/CopyField.vue'
-import PageHeader from '@/components/PageHeader.vue'
 import SharingCard from '@/components/SharingCard.vue'
 import { colorOf } from '@/composables/calendar'
 import { useFormat } from '@/composables/format'
@@ -19,6 +18,8 @@ import FreeBusyCard from '@/views/collections/FreeBusyCard.vue'
 
 /** One calendar or address book: settings, sharing, import and export. */
 const props = defineProps<{ id: string }>()
+/** Something the list beside it shows has changed. */
+const emit = defineEmits<{ changed: [] }>()
 
 const { t } = useI18n()
 const router = useRouter()
@@ -79,6 +80,7 @@ async function save(): Promise<void> {
     }
     show(await api.patch<Collection>(`/collections/${props.id}`, body))
     notify.success(t('collections.saved'))
+    emit('changed')
   } catch (err) {
     notify.error(errorMessage(err))
   } finally {
@@ -106,6 +108,7 @@ async function importFile(event: Event): Promise<void> {
   try {
     result.value = await api.post<ImportResult>(`/collections/${props.id}/import`, file)
     show(await api.get<Collection>(`/collections/${props.id}`))
+    emit('changed')
   } catch (err) {
     notify.error(errorMessage(err))
   } finally {
@@ -117,6 +120,7 @@ const deleteOpen = ref(false)
 async function remove(): Promise<void> {
   await api.delete(`/collections/${props.id}`)
   notify.success(t('collections.deleted'))
+  emit('changed')
   await router.push({ name: 'collections' })
 }
 </script>
@@ -125,11 +129,27 @@ async function remove(): Promise<void> {
   <v-alert v-if="error" type="error" variant="tonal" :text="error" />
   <v-skeleton-loader v-else-if="!collection" type="card@2" />
   <template v-else>
-    <page-header :title="collection.display_name" :subtitle="`${t(`collections.kinds.${collection.kind}`)} · ${collection.owner.display_name}`">
-      <template #actions>
-        <v-btn v-if="collection.can_delete" variant="tonal" color="error" :prepend-icon="mdiDelete" @click="deleteOpen = true">{{ t('common.delete') }}</v-btn>
-      </template>
-    </page-header>
+    <div class="d-flex align-center ga-3 mb-4">
+      <span class="side-item__color collection__mark" :style="{ background: colorOf(collection) }" />
+      <div class="flex-grow-1 collection__head">
+        <h2 class="collection__name">{{ collection.display_name }}</h2>
+        <div class="text-medium-emphasis text-body-2">
+          {{ t(`collections.kinds.${collection.kind}`) }} · {{ collection.is_owner ? t('collections.myself') : collection.owner.display_name }} ·
+          {{ t(`collections.entries.${collection.kind}`, { n: number(collection.items) }, collection.items) }}
+        </div>
+      </div>
+      <v-btn v-if="collection.can_delete" variant="text" color="error" :prepend-icon="mdiDelete" @click="deleteOpen = true">{{ t('common.delete') }}</v-btn>
+    </div>
+
+    <sharing-card
+      v-if="collection.can_manage"
+      :path="`/collections/${collection.id}`"
+      :owner-id="collection.owner.id"
+      :title="t('sharing.title')"
+      :text="t('sharing.text')"
+      :calendar="collection.kind === 'calendar'"
+      class="mb-4"
+    />
 
     <v-card :title="t('collections.settings')" class="mb-4">
       <v-form @submit.prevent="save">
@@ -163,16 +183,6 @@ async function remove(): Promise<void> {
         >
       </v-form>
     </v-card>
-
-    <sharing-card
-      v-if="collection.can_manage"
-      :path="`/collections/${collection.id}`"
-      :owner-id="collection.owner.id"
-      :title="t('sharing.title')"
-      :text="t('sharing.text')"
-      :calendar="collection.kind === 'calendar'"
-      class="mb-4"
-    />
 
     <free-busy-card v-if="collection.is_owner && collection.kind === 'calendar' && instance.instance?.public_free_busy" :id="collection.id" class="mb-4" />
 
@@ -219,6 +229,21 @@ async function remove(): Promise<void> {
 </template>
 
 <style scoped>
+.collection__head {
+  min-width: 0;
+}
+.collection__name {
+  font-size: 1.35rem;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.collection__mark {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+}
 .collection__color input {
   width: 48px;
   height: 48px;

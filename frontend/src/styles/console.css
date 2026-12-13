@@ -1,4 +1,4 @@
-/* "Dark console" design: self-hosted Inter + JetBrains Mono, calmer typography, quieter tables. */
+/* Self-hosted Inter + JetBrains Mono, calm typography, quiet tables, and the surfaces of the theme (plugins/vuetify.ts). */
 @import '@fontsource/inter/400.css';
 @import '@fontsource/inter/500.css';
 @import '@fontsource/inter/600.css';
@@ -48,12 +48,10 @@
   letter-spacing: -0.015em;
 }
 
-/* tables: small muted headers, hairline rows */
+/* tables: quiet headers, hairline rows */
 .v-table > .v-table__wrapper > table > thead > tr > th {
-  font-size: 0.72rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: 0.78rem;
+  font-weight: 500;
   color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
 }
 
@@ -90,4 +88,90 @@
 }
 .v-application a:where(:not([class*='v-'])):hover {
   text-decoration: underline;
+}
+
+/* light behind the panels; it stays in place while the page scrolls */
+.v-application.v-theme--dark {
+  background:
+    radial-gradient(1100px 760px at 100% 0%, #124064 0, rgba(18, 64, 100, 0.45) 35%, transparent 100%) fixed,
+    radial-gradient(900px 700px at 0% 100%, #0d3f47 0, rgba(13, 63, 71, 0.45) 35%, transparent 100%) fixed,
+    rgb(var(--v-theme-background));
+}
+.v-application.v-theme--light {
+  background:
+    radial-gradient(1100px 760px at 100% 0%, #d5e9fb 0, rgba(213, 233, 251, 0.5) 35%, transparent 100%) fixed,
+    radial-gradient(900px 700px at 0% 100%, #d4f1ec 0, rgba(212, 241, 236, 0.5) 35%, transparent 100%) fixed,
+    rgb(var(--v-theme-background));
+}
+
+/* panels: a soft light from above */
+.v-theme--dark.v-card--variant-flat:not([class*='bg-']) {
+  background: linear-gradient(180deg, rgb(var(--v-theme-surface-bright)) 0, rgb(var(--v-theme-surface)) min(100%, 320px));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+/* the main action of a page */
+.v-btn--variant-flat.bg-primary:not(.v-btn--disabled) {
+  background-image: linear-gradient(90deg, #2dd4bf, #38c6ee);
+  box-shadow: 0 5px 20px rgba(45, 212, 191, 0.22);
+}
+.v-theme--light.v-btn--variant-flat.bg-primary:not(.v-btn--disabled) {
+  background-image: linear-gradient(90deg, #0f766e, #0369a1);
+  box-shadow: 0 4px 14px rgba(15, 118, 110, 0.2);
+}
+
+/* quiet scrollbars in the colours of the surfaces */
+.v-application *,
+.v-overlay-container * {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(var(--v-border-color), 0.35) transparent;
+}
+
+/* lists beside what they choose (contacts, calendars) */
+.v-application .side-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 10px;
+  color: inherit;
+  text-align: left;
+  text-decoration: none;
+}
+.v-application .side-item:hover {
+  background: rgba(var(--v-theme-on-surface), 0.05);
+}
+.v-application .side-item:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: -2px;
+}
+.v-application .side-item--active {
+  background: rgba(var(--v-theme-primary), 0.16);
+}
+.side-item__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.side-item__title,
+.side-item__note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.side-item__title {
+  font-size: 0.92rem;
+  font-weight: 500;
+}
+.side-item__note {
+  font-size: 0.8rem;
+  opacity: var(--v-medium-emphasis-opacity);
+}
+.side-item__color {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
 }

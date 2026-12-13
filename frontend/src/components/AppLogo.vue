@@ -1,42 +1,45 @@
 <script setup lang="ts">
-import { mdiCalendarClock } from '@mdi/js'
+import { arc } from '@/composables/dial'
 
-/** Brand mark: a teal tile with a calendar glyph, optionally with the monospace wordmark. */
+/** Brand mark: a part of the day on the 24-hour dial, optionally with the name. */
 defineProps<{ compact?: boolean }>()
 </script>
 
 <template>
   <div class="d-flex align-center ga-3 app-logo">
-    <div class="app-logo__mark" aria-hidden="true">
-      <v-icon :icon="mdiCalendarClock" size="20" />
-    </div>
-    <div v-if="!compact" class="app-logo__text">
-      <div class="mono app-logo__name">horae</div>
-      <div class="app-logo__sub">calendars & contacts</div>
-    </div>
+    <svg viewBox="8 8 134 134" width="30" height="30" class="app-logo__mark" aria-hidden="true">
+      <circle cx="75" cy="75" r="52" class="app-logo__track" />
+      <path :d="arc({ from: 0, to: 8.4 }, 52)" class="app-logo__arc" />
+      <circle cx="75" cy="23" r="13" class="app-logo__now" />
+    </svg>
+    <div v-if="!compact" class="app-logo__name">horae</div>
   </div>
 </template>
 
 <style scoped>
 .app-logo__mark {
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
-  display: grid;
-  place-items: center;
   flex: none;
-  background: rgb(var(--v-theme-primary));
-  color: rgb(var(--v-theme-on-primary));
+  overflow: visible;
+}
+.app-logo__track,
+.app-logo__arc {
+  fill: none;
+  stroke-width: 22;
+  stroke-linecap: round;
+}
+.app-logo__track {
+  stroke: #2f4a80;
+}
+.app-logo__arc {
+  stroke: #2dd4bf;
+}
+.app-logo__now {
+  fill: #fbbf24;
 }
 .app-logo__name {
-  font-size: 0.95rem;
+  font-size: 1.15rem;
   font-weight: 600;
+  letter-spacing: -0.02em;
   line-height: 1.1;
-  color: #f1f5f9;
-}
-.app-logo__sub {
-  font-size: 0.7rem;
-  letter-spacing: 0.02em;
-  color: #94a3b8;
 }
 </style>

@@ -148,7 +148,8 @@ export function layoutDay(entries: readonly Entry[], day: Date): Placed[] {
   return placed
 }
 
-const PALETTE = ['#2DD4BF', '#38BDF8', '#A78BFA', '#FB7185', '#FBBF24', '#34D399', '#F97316', '#818CF8']
+// no amber: that is "now"
+const PALETTE = ['#2DD4BF', '#3B9DFC', '#A78BFA', '#FB7185', '#FB6FB1', '#34D399', '#F97316', '#818CF8']
 
 /** Colour of a collection; those without one get a stable one from the palette. */
 export function colorOf(collection: { id: string; color: string | null }): string {

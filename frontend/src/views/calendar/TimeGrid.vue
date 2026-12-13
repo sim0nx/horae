@@ -1,24 +1,23 @@
 <script setup lang="ts">
-import { computed, onMounted, onScopeDispose, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { entriesOn, type Entry, isLong, layoutDay } from '@/composables/calendar'
 import { isoDate, isoDateTime } from '@/composables/format'
+import { useNow } from '@/composables/now'
 import EventChip from '@/views/calendar/EventChip.vue'
 
 /** A day or a week with hours; long events are shown above. */
-const props = defineProps<{ days: Date[]; entries: Entry[]; colors: Record<string, string> }>()
+const props = defineProps<{ days: Date[]; entries: Entry[]; colors: Record<string, string>; selected?: string; chosen?: string }>()
 const emit = defineEmits<{ open: [entry: Entry]; create: [start: Date]; day: [day: Date] }>()
 
 const HOUR_HEIGHT = 48
 const FIRST_HOUR = 7
+/** Boxes below 45 minutes (in percent of the day) have room for one line. */
+const SHORT = (100 * 45) / 1440
 
 const { t } = useI18n()
-const now = ref(new Date())
-const timer = setInterval(() => (now.value = new Date()), 60_000)
-onScopeDispose(() => {
-  clearInterval(timer)
-})
+const now = useNow()
 
 const scroller = ref<HTMLElement | null>(null)
 onMounted(() => {
@@ -51,7 +50,12 @@ const pad = (hour: number): string => `${String(hour).padStart(2, '0')}:00`
   <div class="time">
     <div class="time__head" :style="grid">
       <div />
-      <div v-for="column in columns" :key="column.iso" class="time__day" :class="{ 'time__day--today': column.today }">
+      <div
+        v-for="column in columns"
+        :key="column.iso"
+        class="time__day"
+        :class="{ 'time__day--today': column.today, 'time__day--chosen': column.iso === chosen }"
+      >
         <button type="button" class="time__date" @click="emit('day', column.day)">
           {{ t(`calendar.weekdays.${String(column.day.getDay())}`) }} <span class="mono">{{ column.iso.slice(5) }}</span>
         </button>
@@ -60,6 +64,7 @@ const pad = (hour: number): string => `${String(hour).padStart(2, '0')}:00`
           :key="key(entry)"
           :entry="entry"
           :color="colors[entry.occurrence.collection_id] ?? ''"
+          :selected="key(entry) === selected"
           @click="emit('open', entry)"
         />
       </div>
@@ -82,6 +87,8 @@ const pad = (hour: number): string => `${String(hour).padStart(2, '0')}:00`
               :color="colors[box.entry.occurrence.collection_id] ?? ''"
               :time="isoDateTime(box.entry.start).slice(11)"
               block
+              :short="box.height < SHORT"
+              :selected="key(box.entry) === selected"
               @click="emit('open', box.entry)"
             />
           </div>
@@ -116,11 +123,14 @@ const pad = (hour: number): string => `${String(hour).padStart(2, '0')}:00`
   background: rgba(var(--v-theme-on-surface), 0.08);
 }
 .time__day--today .time__date {
-  color: rgb(var(--v-theme-primary));
+  color: rgb(var(--v-theme-now));
   font-weight: 600;
 }
+.time__day--chosen {
+  box-shadow: inset 0 -2px 0 rgb(var(--v-theme-primary));
+}
 .time__scroll {
-  height: calc(100vh - 310px);
+  height: calc(100vh - 236px);
   min-height: 420px;
   overflow-y: scroll;
   scrollbar-width: thin;
@@ -153,7 +163,8 @@ const pad = (hour: number): string => `${String(hour).padStart(2, '0')}:00`
   position: absolute;
   z-index: 1;
   width: 100%;
-  border-top: 2px solid rgb(var(--v-theme-error));
+  border-top: 2px solid rgb(var(--v-theme-now));
+  box-shadow: 0 0 10px rgba(var(--v-theme-now), 0.7);
   pointer-events: none;
 }
 </style>

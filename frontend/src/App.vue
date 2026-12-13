@@ -3,6 +3,7 @@ import { watchEffect } from 'vue'
 import { useTheme } from 'vuetify'
 
 import AppSnackbar from '@/components/AppSnackbar.vue'
+import ConfirmationDialog from '@/components/ConfirmationDialog.vue'
 import { useThemeStore } from '@/stores/theme'
 
 const theme = useTheme()
@@ -17,5 +18,6 @@ watchEffect(() => {
   <v-app>
     <router-view />
     <app-snackbar />
+    <confirmation-dialog />
   </v-app>
 </template>

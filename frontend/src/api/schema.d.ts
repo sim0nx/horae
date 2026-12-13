@@ -382,6 +382,9 @@ export interface paths {
      *       manager: Holds `collection.manage`.
      *       q: Part of the name of the collection or its owner.
      *       owner_id: Only of this owner.
+     *       kind: Only calendars or only address books.
+     *       sort: What to order by.
+     *       descending: The other way round.
      *       offset: Page start.
      *       limit: Page size.
      *
@@ -507,6 +510,7 @@ export interface paths {
      *
      *     Args:
      *       collection_id: The collection.
+     *       request: The current request.
      *       session: The database session.
      *       caller: The caller.
      *
@@ -1211,6 +1215,172 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/me/confirmation': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * State
+     * @description Whether sensitive changes are allowed now, and how to confirm.
+     *
+     *     Args:
+     *       request: The current request.
+     *       session: The database session.
+     *       current: The user and the session.
+     *
+     *     Returns:
+     *       The state.
+     */
+    get: operations['state_api_v1_me_confirmation_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/me/confirmation/oidc': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Start Confirmation
+     * @description Confirm a sensitive change by signing in at the provider again; navigate the browser to the returned URL.
+     *
+     *     Args:
+     *       request: The current request.
+     *       session: The database session.
+     *       principal: The caller.
+     *       response: Receives the state cookie.
+     *
+     *     Returns:
+     *       The provider URL.
+     *
+     *     Raises:
+     *       Problem: 409 if no account of the provider is linked, 502 if the provider is unavailable.
+     */
+    post: operations['start_confirmation_api_v1_me_confirmation_oidc_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/me/confirmation/password': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Confirm Password
+     * @description Confirm with the account password.
+     *
+     *     Args:
+     *       body: The password.
+     *       request: The current request.
+     *       session: The database session.
+     *       current: The user and the session.
+     */
+    post: operations['confirm_password_api_v1_me_confirmation_password_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/me/confirmation/totp': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Confirm Totp
+     * @description Confirm with a code of the authenticator app.
+     *
+     *     Args:
+     *       body: The code.
+     *       request: The current request.
+     *       session: The database session.
+     *       current: The user and the session.
+     */
+    post: operations['confirm_totp_api_v1_me_confirmation_totp_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/me/confirmation/webauthn/options': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Webauthn Options
+     * @description Options for navigator.credentials.get().
+     *
+     *     Args:
+     *       request: The current request.
+     *       session: The database session.
+     *       current: The user and the session.
+     *
+     *     Returns:
+     *       The WebAuthn request options.
+     */
+    post: operations['webauthn_options_api_v1_me_confirmation_webauthn_options_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/me/confirmation/webauthn/verify': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Webauthn Verify
+     * @description Confirm with a security key.
+     *
+     *     Args:
+     *       body: The assertion.
+     *       request: The current request.
+     *       session: The database session.
+     *       current: The user and the session.
+     */
+    post: operations['webauthn_verify_api_v1_me_confirmation_webauthn_verify_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/me/oidc': {
     parameters: {
       query?: never
@@ -1308,14 +1478,14 @@ export interface paths {
      * @description Change the own password; ends all other sessions and renews the current one.
      *
      *     Args:
-     *       body: Current and new password.
+     *       body: The new password.
      *       request: The current request.
      *       response: Receives the renewed session cookie.
      *       session: The database session.
      *       principal: The caller.
      *
      *     Raises:
-     *       Problem: 403 for a wrong current password, 422 if the new one is rejected.
+     *       Problem: 422 if the new password is rejected.
      */
     put: operations['change_password_api_v1_me_password_put']
     post?: never
@@ -1336,11 +1506,9 @@ export interface paths {
     put?: never
     /**
      * Regenerate Recovery Codes
-     * @description Replace all recovery codes (needs the current password).
+     * @description Replace all recovery codes (needs a confirmation).
      *
      *     Args:
-     *       body: The current password.
-     *       request: The current request.
      *       session: The database session.
      *       principal: The caller.
      *
@@ -1420,10 +1588,9 @@ export interface paths {
     put?: never
     /**
      * Start Totp
-     * @description Begin TOTP setup (needs the current password, so a stolen session cannot add its own factor); confirm with a first code.
+     * @description Begin TOTP setup (needs a confirmation, so a stolen session cannot add its own factor); confirm with a first code.
      *
      *     Args:
-     *       body: The current password.
      *       request: The current request.
      *       session: The database session.
      *       principal: The caller.
@@ -1434,11 +1601,9 @@ export interface paths {
     post: operations['start_totp_api_v1_me_totp_post']
     /**
      * Remove Totp
-     * @description Remove TOTP (needs the current password).
+     * @description Remove TOTP (needs a confirmation).
      *
      *     Args:
-     *       body: The current password.
-     *       request: The current request.
      *       session: The database session.
      *       principal: The caller.
      */
@@ -1515,10 +1680,9 @@ export interface paths {
     put?: never
     /**
      * Webauthn Register Options
-     * @description Options for navigator.credentials.create() (needs the current password, like every change of second factors).
+     * @description Options for navigator.credentials.create() (needs a confirmation, like every change of second factors).
      *
      *     Args:
-     *       body: The current password.
      *       request: The current request.
      *       session: The database session.
      *       principal: The caller.
@@ -1580,12 +1744,10 @@ export interface paths {
     post?: never
     /**
      * Remove Webauthn
-     * @description Remove a security key (needs the current password).
+     * @description Remove a security key (needs a confirmation).
      *
      *     Args:
      *       credential_id: The key's row id.
-     *       body: The current password.
-     *       request: The current request.
      *       session: The database session.
      *       principal: The caller.
      */
@@ -2084,7 +2246,7 @@ export interface paths {
     put?: never
     /**
      * Create Service Account Key
-     * @description Create a key for a service account (browser session only); the token is shown once.
+     * @description Create a key for a service account (browser session only, needs a confirmation); the token is shown once.
      *
      *     Args:
      *       account_id: The service account.
@@ -2092,6 +2254,7 @@ export interface paths {
      *       request: The current request.
      *       session: The database session.
      *       actor: A user manager.
+     *       _confirmed: The same, confirmed a moment ago.
      *
      *     Returns:
      *       The key with its token.
@@ -2769,6 +2932,17 @@ export interface components {
      */
     BusyType: 'BUSY' | 'BUSY-TENTATIVE' | 'BUSY-UNAVAILABLE'
     /**
+     * CodeProof
+     * @description A code of the authenticator app.
+     *
+     *     Attributes:
+     *       code: The code.
+     */
+    CodeProof: {
+      /** Code */
+      code: string
+    }
+    /**
      * CodeRequest
      * @description A TOTP or recovery code.
      *
@@ -2918,6 +3092,19 @@ export interface components {
       total: number
     }
     /**
+     * CollectionSort
+     * @description What the list of all collections can be ordered by.
+     *
+     *     Attributes:
+     *       OWNER: Name of the owner, then kind and name.
+     *       DISPLAY_NAME: Name.
+     *       KIND: Calendars first, or address books.
+     *       ITEMS: Number of entries.
+     *       UPDATED_AT: Last change.
+     * @enum {string}
+     */
+    CollectionSort: 'owner' | 'display_name' | 'kind' | 'items' | 'updated_at'
+    /**
      * CollectionUpdate
      * @description Partial update.
      *
@@ -2943,6 +3130,32 @@ export interface components {
       /** Transparent */
       transparent?: boolean | null
     }
+    /**
+     * Confirmation
+     * @description State of the confirmation.
+     *
+     *     Attributes:
+     *       confirmed: Sensitive changes are allowed for now.
+     *       methods: What the account can confirm with.
+     */
+    Confirmation: {
+      /** Confirmed */
+      confirmed: boolean
+      /** Methods */
+      methods: components['schemas']['ConfirmationMethod'][]
+    }
+    /**
+     * ConfirmationMethod
+     * @description Ways to confirm.
+     *
+     *     Attributes:
+     *       PASSWORD: The account password.
+     *       TOTP: A code of the authenticator app.
+     *       WEBAUTHN: A security key or passkey.
+     *       OIDC: A new sign-in at the single sign-on provider.
+     * @enum {string}
+     */
+    ConfirmationMethod: 'password' | 'totp' | 'webauthn' | 'oidc'
     /**
      * ContactCreate
      * @description A new contact.
@@ -3832,6 +4045,19 @@ export interface components {
       max_lifetime_days: number | null
     }
     /**
+     * KeyProof
+     * @description The `PublicKeyCredential` returned by navigator.credentials.get(), JSON-encoded.
+     *
+     *     Attributes:
+     *       credential: The credential.
+     */
+    KeyProof: {
+      /** Credential */
+      credential: {
+        [key: string]: unknown
+      }
+    }
+    /**
      * LinkStart
      * @description Where to send the browser to connect the provider account.
      *
@@ -4102,14 +4328,22 @@ export interface components {
      * @description Change the own password.
      *
      *     Attributes:
-     *       current_password: The current password.
      *       new_password: The new password.
      */
     PasswordChange: {
-      /** Current Password */
-      current_password: string
       /** New Password */
       new_password: string
+    }
+    /**
+     * PasswordProof
+     * @description The account password.
+     *
+     *     Attributes:
+     *       password: The password.
+     */
+    PasswordProof: {
+      /** Password */
+      password: string
     }
     /**
      * PasswordSet
@@ -4118,6 +4352,7 @@ export interface components {
      *     Attributes:
      *       password: The new password.
      *       must_change: The user must choose a new one at the next login.
+     *       revoke_api_keys: Also revoke all app passwords of the user, for an account that was taken over.
      */
     PasswordSet: {
       /**
@@ -4127,6 +4362,11 @@ export interface components {
       must_change: boolean
       /** Password */
       password: string
+      /**
+       * Revoke Api Keys
+       * @default false
+       */
+      revoke_api_keys: boolean
     }
     /**
      * PermissionCatalog
@@ -4188,17 +4428,6 @@ export interface components {
       oidc_display_name: string | null
       /** Password */
       password: boolean
-    }
-    /**
-     * ReAuth
-     * @description Confirmation with the current password for sensitive changes (omit for OIDC-only accounts).
-     *
-     *     Attributes:
-     *       password: The current password.
-     */
-    ReAuth: {
-      /** Password */
-      password?: string | null
     }
     /**
      * RecoveryCodes
@@ -5242,6 +5471,9 @@ export interface operations {
       query?: {
         q?: string
         owner_id?: string | null
+        kind?: components['schemas']['CollectionKind'] | null
+        sort?: components['schemas']['CollectionSort']
+        descending?: boolean
         offset?: number
         limit?: number
       }
@@ -6409,6 +6641,161 @@ export interface operations {
       }
     }
   }
+  state_api_v1_me_confirmation_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['Confirmation']
+        }
+      }
+    }
+  }
+  start_confirmation_api_v1_me_confirmation_oidc_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['LinkStart']
+        }
+      }
+    }
+  }
+  confirm_password_api_v1_me_confirmation_password_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PasswordProof']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  confirm_totp_api_v1_me_confirmation_totp_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CodeProof']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  webauthn_options_api_v1_me_confirmation_webauthn_options_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': {
+            [key: string]: unknown
+          }
+        }
+      }
+    }
+  }
+  webauthn_verify_api_v1_me_confirmation_webauthn_verify_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['KeyProof']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
   my_identities_api_v1_me_oidc_get: {
     parameters: {
       query?: never
@@ -6516,11 +6903,7 @@ export interface operations {
       path?: never
       cookie?: never
     }
-    requestBody: {
-      content: {
-        'application/json': components['schemas']['ReAuth']
-      }
-    }
+    requestBody?: never
     responses: {
       /** @description Successful Response */
       200: {
@@ -6529,15 +6912,6 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['RecoveryCodes']
-        }
-      }
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown
-        }
-        content: {
-          'application/json': components['schemas']['HTTPValidationError']
         }
       }
     }
@@ -6598,11 +6972,7 @@ export interface operations {
       path?: never
       cookie?: never
     }
-    requestBody: {
-      content: {
-        'application/json': components['schemas']['ReAuth']
-      }
-    }
+    requestBody?: never
     responses: {
       /** @description Successful Response */
       200: {
@@ -6611,15 +6981,6 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['TotpStart']
-        }
-      }
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown
-        }
-        content: {
-          'application/json': components['schemas']['HTTPValidationError']
         }
       }
     }
@@ -6631,11 +6992,7 @@ export interface operations {
       path?: never
       cookie?: never
     }
-    requestBody: {
-      content: {
-        'application/json': components['schemas']['ReAuth']
-      }
-    }
+    requestBody?: never
     responses: {
       /** @description Successful Response */
       204: {
@@ -6643,15 +7000,6 @@ export interface operations {
           [name: string]: unknown
         }
         content?: never
-      }
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown
-        }
-        content: {
-          'application/json': components['schemas']['HTTPValidationError']
-        }
       }
     }
   }
@@ -6715,11 +7063,7 @@ export interface operations {
       path?: never
       cookie?: never
     }
-    requestBody: {
-      content: {
-        'application/json': components['schemas']['ReAuth']
-      }
-    }
+    requestBody?: never
     responses: {
       /** @description Successful Response */
       200: {
@@ -6730,15 +7074,6 @@ export interface operations {
           'application/json': {
             [key: string]: unknown
           }
-        }
-      }
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown
-        }
-        content: {
-          'application/json': components['schemas']['HTTPValidationError']
         }
       }
     }
@@ -6785,11 +7120,7 @@ export interface operations {
       }
       cookie?: never
     }
-    requestBody: {
-      content: {
-        'application/json': components['schemas']['ReAuth']
-      }
-    }
+    requestBody?: never
     responses: {
       /** @description Successful Response */
       204: {

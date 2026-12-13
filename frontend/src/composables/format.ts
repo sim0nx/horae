@@ -39,3 +39,13 @@ export function useFormat() {
 
   return { dateTime, date, bytes: formatBytes, number: (value: number) => n(value) }
 }
+
+/** `Anna Weber` as `AW`, `anna@example.org` as `A`. */
+export function initialsOf(name: string): string {
+  const words = name
+    .replace(/@.*$/, '')
+    .split(/[\s.,_-]+/)
+    .filter(Boolean)
+  const letters = words.length > 1 ? [words[0], words[words.length - 1]] : words
+  return letters.map((word) => Array.from(word ?? '')[0]?.toUpperCase() ?? '').join('') || '?'
+}

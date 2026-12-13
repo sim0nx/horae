@@ -5,7 +5,7 @@ defineProps<{ title: string; subtitle?: string }>()
 
 <template>
   <div class="page-header d-flex flex-wrap align-center ga-3">
-    <div class="flex-grow-1">
+    <div class="page-header__text">
       <slot name="before" />
       <h1 class="page-header__title d-flex align-center ga-3 flex-wrap">
         {{ title }}
@@ -18,6 +18,11 @@ defineProps<{ title: string; subtitle?: string }>()
 </template>
 
 <style scoped>
+/* long subtitles wrap in here, so that the actions stay beside them */
+.page-header__text {
+  flex: 1 1 280px;
+  min-width: 0;
+}
 .page-header {
   margin-bottom: 28px;
 }

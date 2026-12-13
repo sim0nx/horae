@@ -8,10 +8,11 @@ import PageHeader from '@/components/PageHeader.vue'
 
 import AccountTab from './AccountTab.vue'
 import ApiKeysTab from './ApiKeysTab.vue'
+import DevicesTab from './DevicesTab.vue'
 import SecurityTab from './SecurityTab.vue'
 import SessionsTab from './SessionsTab.vue'
 
-const TABS = ['account', 'security', 'apiKeys', 'sessions'] as const
+const TABS = ['account', 'devices', 'apiKeys', 'security', 'sessions'] as const
 type Tab = (typeof TABS)[number]
 
 const { t } = useI18n()
@@ -19,7 +20,7 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 
-// a restricted session can only fix the restriction; API keys need a full session
+// a restricted session can only fix the restriction; devices and their passwords need a full session
 const available = computed<readonly Tab[]>(() => (auth.restriction ? ['account', 'security', 'sessions'] : TABS))
 
 const tab = computed<Tab>({
@@ -40,6 +41,7 @@ const tab = computed<Tab>({
     <v-divider />
     <v-tabs-window v-model="tab">
       <v-tabs-window-item value="account"><account-tab /></v-tabs-window-item>
+      <v-tabs-window-item v-if="available.includes('devices')" value="devices"><devices-tab /></v-tabs-window-item>
       <v-tabs-window-item value="security"><security-tab /></v-tabs-window-item>
       <v-tabs-window-item v-if="available.includes('apiKeys')" value="apiKeys"><api-keys-tab /></v-tabs-window-item>
       <v-tabs-window-item value="sessions"><sessions-tab /></v-tabs-window-item>

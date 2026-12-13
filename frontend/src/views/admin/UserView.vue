@@ -105,11 +105,17 @@ async function setStatus(action: 'block' | 'enable'): Promise<void> {
 
 // --- password reset ---------------------------------------------------------------------------------------
 const resetOpen = ref(false)
+const resetKeys = ref(false)
 const shownPassword = ref<string | null>(null)
+
+function openReset(): void {
+  resetKeys.value = false
+  resetOpen.value = true
+}
 
 async function resetPassword(): Promise<void> {
   const password = generatePassword()
-  fill(await api.post<User>(`${base.value}/password`, { password, must_change: true }))
+  fill(await api.post<User>(`${base.value}/password`, { password, must_change: true, revoke_api_keys: resetKeys.value }))
   shownPassword.value = password
 }
 
@@ -166,7 +172,7 @@ async function unlink(identity: OidcIdentity): Promise<void> {
         </v-btn>
         <v-btn v-else variant="tonal" color="success" :prepend-icon="mdiAccountCheck" @click="setStatus('enable')">{{ t('admin.users.enable') }}</v-btn>
       </template>
-      <v-btn variant="tonal" :prepend-icon="mdiLockReset" @click="resetOpen = true">{{ t('admin.users.resetPassword') }}</v-btn>
+      <v-btn variant="tonal" :prepend-icon="mdiLockReset" @click="openReset">{{ t('admin.users.resetPassword') }}</v-btn>
       <v-btn v-if="!isSelf" variant="tonal" color="error" :prepend-icon="mdiDelete" @click="deleteOpen = true">{{ t('admin.users.delete') }}</v-btn>
     </div>
 
@@ -243,7 +249,9 @@ async function unlink(identity: OidcIdentity): Promise<void> {
       :confirm-label="t('admin.users.resetPassword')"
       color="primary"
       :action="resetPassword"
-    />
+    >
+      <v-checkbox v-model="resetKeys" :label="t('admin.users.resetKeys')" :hint="t('admin.users.resetKeysHint')" persistent-hint />
+    </confirm-dialog>
     <confirm-dialog
       v-model="deleteOpen"
       :title="t('admin.users.delete')"

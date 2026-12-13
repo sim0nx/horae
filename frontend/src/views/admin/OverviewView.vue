@@ -31,7 +31,7 @@ const tiles = computed(() => {
   if (!value) return []
   return [
     { key: 'users', icon: mdiAccountMultiple, value: value.users, hint: t('admin.overview.blocked', { n: number(value.blocked_users) }) },
-    { key: 'resources', icon: mdiDoor, value: value.resources, hint: t('admin.overview.groups', { n: number(value.groups) }) },
+    { key: 'resources', icon: mdiDoor, value: value.resources, hint: t('admin.overview.groups', { n: number(value.groups) }, value.groups) },
     { key: 'calendars', icon: mdiCalendar, value: value.calendars },
     { key: 'events', icon: mdiCalendarClock, value: value.events, hint: t('admin.overview.tasks', { n: number(value.tasks) }) },
     { key: 'addressbooks', icon: mdiBookAccount, value: value.addressbooks },

@@ -6,6 +6,7 @@ import { useDisplay } from 'vuetify'
 
 import { api, errorMessage } from '@/api/client'
 import type { Collection, Contact, PostalAddress } from '@/api/types'
+import CollectionSelect from '@/components/CollectionSelect.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import DateField from '@/components/DateField.vue'
 import { useNotifyStore } from '@/stores/notify'
@@ -43,7 +44,7 @@ const emptyAddress = (): PostalAddress => ({ type: 'home', street: '', city: '',
 
 const contact = ref<Contact | null>(null)
 const form = ref<Fields>(empty())
-const bookId = ref('')
+const bookId = ref<string | null>('')
 const loading = ref(false)
 const busy = ref(false)
 const error = ref('')
@@ -123,14 +124,7 @@ async function remove(): Promise<void> {
         <v-alert v-if="error" type="error" variant="tonal" class="mb-4" :text="error" />
         <v-skeleton-loader v-if="loading" type="article" />
         <v-form v-else id="contact-form" :readonly="!editable" class="pt-1" @submit.prevent="save">
-          <v-select
-            v-if="!contactId && books.length > 1"
-            v-model="bookId"
-            :items="books"
-            item-title="display_name"
-            item-value="id"
-            :label="t('contacts.book')"
-          />
+          <collection-select v-if="!contactId && books.length > 1" v-model="bookId" :items="books" :label="t('contacts.book')" />
           <div class="contact-form__names">
             <v-text-field v-for="name in TEXTS" :key="name" v-model="form[name]" :label="t(`contacts.fields.${name}`)" maxlength="500" density="compact" />
           </div>

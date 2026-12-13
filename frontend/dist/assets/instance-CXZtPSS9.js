@@ -1,1 +1,0 @@
-import{Pi as e,a as t,qr as n}from"./index-BlPKoB6V.js";var r=n(`instance`,()=>{let n=e(null);async function r(){return n.value??=await t.get(`/instance`),n.value}return{instance:n,load:r}});export{r as t};

@@ -7,7 +7,7 @@ import { isoDate, isoDateTime } from '@/composables/format'
 import EventChip from '@/views/calendar/EventChip.vue'
 
 /** A month: one row per week, up to `MAX` entries per day. */
-const props = defineProps<{ days: Date[]; month: number; entries: Entry[]; colors: Record<string, string> }>()
+const props = defineProps<{ days: Date[]; month: number; entries: Entry[]; colors: Record<string, string>; selected?: string; chosen?: string }>()
 const emit = defineEmits<{ open: [entry: Entry]; create: [day: Date]; day: [day: Date] }>()
 
 const MAX = 4
@@ -38,7 +38,7 @@ const weekdays = computed(() => weeks.value[0]?.map(({ day }) => t(`calendar.wee
         v-for="cell in week"
         :key="cell.iso"
         class="month__cell"
-        :class="{ 'month__cell--other': cell.day.getMonth() !== month, 'month__cell--today': cell.iso === today }"
+        :class="{ 'month__cell--other': cell.day.getMonth() !== month, 'month__cell--today': cell.iso === today, 'month__cell--chosen': cell.iso === chosen }"
         role="gridcell"
         @click.self="emit('create', cell.day)"
       >
@@ -48,6 +48,7 @@ const weekdays = computed(() => weeks.value[0]?.map(({ day }) => t(`calendar.wee
           :key="`${entry.occurrence.item_id}${entry.occurrence.key}`"
           :entry="entry"
           :color="colors[entry.occurrence.collection_id] ?? ''"
+          :selected="entry.occurrence.item_id + entry.occurrence.key === selected"
           :time="isLong(entry) || entry.start < cell.day ? '' : isoDateTime(entry.start).slice(11)"
           @click="emit('open', entry)"
         />
@@ -71,8 +72,7 @@ const weekdays = computed(() => weeks.value[0]?.map(({ day }) => t(`calendar.wee
   padding: 8px;
   font-size: 0.72rem;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  text-align: center;
   opacity: var(--v-medium-emphasis-opacity);
 }
 .month__row {
@@ -82,7 +82,7 @@ const weekdays = computed(() => weeks.value[0]?.map(({ day }) => t(`calendar.wee
   padding-top: 9px;
   text-align: center;
   font-size: 0.7rem;
-  opacity: 0.45;
+  opacity: 0.6;
 }
 .month__cell {
   min-height: 116px;
@@ -94,7 +94,7 @@ const weekdays = computed(() => weeks.value[0]?.map(({ day }) => t(`calendar.wee
   background: rgba(var(--v-theme-on-surface), 0.025);
 }
 .month__cell--other .month__date {
-  opacity: 0.45;
+  opacity: 0.6;
 }
 .month__date {
   display: block;
@@ -102,7 +102,7 @@ const weekdays = computed(() => weeks.value[0]?.map(({ day }) => t(`calendar.wee
   height: 24px;
   margin-bottom: 2px;
   padding: 0 4px;
-  border-radius: 12px;
+  border-radius: 7px;
   font-size: 0.78rem;
 }
 .month__date:hover,
@@ -110,9 +110,12 @@ const weekdays = computed(() => weeks.value[0]?.map(({ day }) => t(`calendar.wee
   background: rgba(var(--v-theme-on-surface), 0.1);
 }
 .month__cell--today .month__date {
-  background: rgb(var(--v-theme-primary));
-  color: rgb(var(--v-theme-on-primary));
+  background: rgb(var(--v-theme-now));
+  color: rgb(var(--v-theme-on-now));
   font-weight: 600;
+}
+.month__cell--chosen {
+  box-shadow: inset 0 2px 0 rgb(var(--v-theme-primary));
 }
 .month__more {
   padding: 0 6px;

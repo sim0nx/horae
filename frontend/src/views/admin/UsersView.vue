@@ -11,6 +11,7 @@ import { useFormat } from '@/composables/format'
 import { generatePassword } from '@/composables/password'
 import { useNotifyStore } from '@/stores/notify'
 import { requiredLabel } from '@/composables/required'
+import NameAvatar from '@/components/NameAvatar.vue'
 import PageHeader from '@/components/PageHeader.vue'
 
 const { t } = useI18n()
@@ -158,7 +159,10 @@ async function passwordShown(): Promise<void> {
       @click:row="(_event: unknown, { item }: { item: User }) => router.push({ name: 'user', params: { id: item.id } })"
     >
       <template #[`item.email`]="{ item }">
-        <router-link :to="{ name: 'user', params: { id: item.id } }" class="font-weight-medium">{{ item.email }}</router-link>
+        <span class="d-inline-flex align-center ga-3">
+          <name-avatar :name="item.full_name || item.email" :size="30" />
+          <router-link :to="{ name: 'user', params: { id: item.id } }" class="font-weight-medium">{{ item.email }}</router-link>
+        </span>
       </template>
       <template #[`item.roles`]="{ value }">
         <v-chip v-for="role in value" :key="role.id" size="small" class="mr-1">{{ role.name }}</v-chip>

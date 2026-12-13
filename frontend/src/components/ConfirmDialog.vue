@@ -53,6 +53,7 @@ async function confirm(): Promise<void> {
         <v-card-text>
           <p class="mb-4">{{ text }}</p>
           <v-alert v-if="error" type="error" variant="tonal" class="mb-4" :text="error" />
+          <slot />
           <v-text-field v-if="typed" v-model="value" :label="requiredLabel(typedLabel ?? '')" autocomplete="off" autofocus />
         </v-card-text>
         <v-card-actions>

@@ -9,7 +9,7 @@ import { isoDate, isoDateTime } from '@/composables/format'
 import EventChip from '@/views/calendar/EventChip.vue'
 
 /** The coming days with their events; days without any are left out. */
-const props = defineProps<{ days: Date[]; entries: Entry[]; colors: Record<string, string> }>()
+const props = defineProps<{ days: Date[]; entries: Entry[]; colors: Record<string, string>; selected?: string }>()
 const emit = defineEmits<{ open: [entry: Entry]; day: [day: Date] }>()
 
 const { t } = useI18n()
@@ -35,6 +35,7 @@ function timeOf(entry: Entry, day: Date): string {
         :entry="entry"
         :color="colors[entry.occurrence.collection_id] ?? ''"
         :time="timeOf(entry, row.day)"
+        :selected="entry.occurrence.item_id + entry.occurrence.key === selected"
         class="agenda__event"
         @click="emit('open', entry)"
       />

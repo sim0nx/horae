@@ -37,6 +37,13 @@ export function onUnauthorized(handler: (() => void) | null): void {
   unauthorizedHandler = handler
 }
 
+let confirmationHandler: ((methods: string[]) => Promise<boolean>) | null = null
+
+/** Called when a sensitive change needs a confirmation first; the request is repeated if it returns true. */
+export function onConfirmationRequired(handler: (methods: string[]) => Promise<boolean>): void {
+  confirmationHandler = handler
+}
+
 export interface RequestOptions {
   body?: unknown
   /** Arrays repeat the parameter (`c=a&c=b`). */
@@ -99,6 +106,9 @@ export async function request<T>(method: string, path: string, options: RequestO
 
   if (!response.ok) {
     const problem = await toProblem(response)
+    if (response.status === 403 && Array.isArray(problem.confirmation) && (await confirmationHandler?.(problem.confirmation))) {
+      return request<T>(method, path, options)
+    }
     if (response.status === 401 && !options.allowUnauthorized) unauthorizedHandler?.()
     throw new ApiError(problem)
   }

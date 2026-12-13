@@ -9,6 +9,7 @@ import type { LoginResult, MfaMethod } from '@/api/types'
 import { webauthnSupported } from '@/api/webauthn'
 import { useAuthStore } from '@/stores/auth'
 import AppLogo from '@/components/AppLogo.vue'
+import DayDial from '@/components/DayDial.vue'
 import { requiredLabel } from '@/composables/required'
 
 const i18n = useI18n()
@@ -86,102 +87,118 @@ function back(): void {
 
 <template>
   <v-main class="login">
-    <v-container class="login__container" fluid>
-      <v-row justify="center" align="center">
-        <v-col cols="12" sm="8" md="5" lg="4" xl="3">
-          <div class="d-flex justify-center mb-6"><app-logo class="login__logo" /></div>
-          <v-card class="pa-3 login__card">
-            <v-card-title class="text-h6 text-center pt-3">{{ auth.pendingMfa ? t('login.mfaTitle') : t('login.welcome') }}</v-card-title>
-            <v-card-subtitle class="text-center">{{ auth.pendingMfa ? t('login.mfaIntroShort') : t('login.subtitle') }}</v-card-subtitle>
+    <div class="login__stage">
+      <div class="login__brand">
+        <app-logo class="login__logo" />
+        <p class="text-medium-emphasis mt-2">{{ t('login.tagline') }}</p>
+        <day-dial class="login__dial" />
+      </div>
+      <div class="login__form">
+        <v-card class="pa-3 login__card">
+          <v-card-title class="text-h6 text-center pt-3">{{ auth.pendingMfa ? t('login.mfaTitle') : t('login.welcome') }}</v-card-title>
+          <v-card-subtitle class="text-center">{{ auth.pendingMfa ? t('login.mfaIntroShort') : t('login.subtitle') }}</v-card-subtitle>
 
-            <v-card-text>
-              <v-alert v-if="notice && !auth.pendingMfa" type="info" variant="tonal" class="mb-4" :text="notice" />
-              <v-alert v-if="error" type="error" variant="tonal" class="mb-4" :text="error" />
+          <v-card-text>
+            <v-alert v-if="notice && !auth.pendingMfa" type="info" variant="tonal" class="mb-4" :text="notice" />
+            <v-alert v-if="error" type="error" variant="tonal" class="mb-4" :text="error" />
 
-              <!-- step 1: password -->
-              <template v-if="!auth.pendingMfa">
-                <v-form v-if="auth.providers?.password !== false" @submit.prevent="submitPassword">
-                  <v-text-field v-model="email" :label="requiredLabel(t('login.email'))" type="email" autocomplete="username" autofocus required class="mb-2" />
-                  <v-text-field
-                    v-model="password"
-                    :label="requiredLabel(t('login.password'))"
-                    type="password"
-                    autocomplete="current-password"
-                    required
-                    class="mb-2"
-                  />
-                  <v-btn type="submit" color="primary" block size="large" :loading="busy" :disabled="!email || !password">{{ t('login.submit') }}</v-btn>
-                </v-form>
+            <!-- step 1: password -->
+            <template v-if="!auth.pendingMfa">
+              <v-form v-if="auth.providers?.password !== false" @submit.prevent="submitPassword">
+                <v-text-field v-model="email" :label="requiredLabel(t('login.email'))" type="email" autocomplete="username" autofocus required class="mb-2" />
+                <v-text-field
+                  v-model="password"
+                  :label="requiredLabel(t('login.password'))"
+                  type="password"
+                  autocomplete="current-password"
+                  required
+                  class="mb-2"
+                />
+                <v-btn type="submit" color="primary" block size="large" :loading="busy" :disabled="!email || !password">{{ t('login.submit') }}</v-btn>
+              </v-form>
 
-                <template v-if="auth.providers?.oidc">
-                  <div class="d-flex align-center my-4">
-                    <v-divider />
-                    <span class="mx-3 text-medium-emphasis">{{ t('login.or') }}</span>
-                    <v-divider />
-                  </div>
-                  <v-btn :href="oidcLoginUrl" variant="outlined" block size="large" :prepend-icon="mdiShieldKey">
-                    {{ t('login.oidc', { provider: oidcName }) }}
-                  </v-btn>
-                </template>
-              </template>
-
-              <!-- step 2: second factor -->
-              <template v-else>
-                <p class="mb-4">{{ t('login.mfaIntro') }}</p>
-                <v-btn-toggle v-model="mfaMethod" mandatory divided density="comfortable" class="mb-4 d-flex">
-                  <v-btn v-if="mfaMethods.includes('totp')" value="totp" class="flex-grow-1">{{ t('login.totp') }}</v-btn>
-                  <v-btn v-if="mfaMethods.includes('webauthn')" value="webauthn" class="flex-grow-1">{{ t('login.webauthn') }}</v-btn>
-                  <v-btn v-if="mfaMethods.includes('recovery')" value="recovery" class="flex-grow-1">{{ t('login.recovery') }}</v-btn>
-                </v-btn-toggle>
-
-                <div v-if="mfaMethod === 'webauthn'">
-                  <v-alert v-if="!webauthnSupported()" type="warning" variant="tonal" :text="t('login.webauthnUnsupported')" />
-                  <v-btn v-else color="primary" block size="large" :prepend-icon="mdiKey" :loading="busy" @click="useSecurityKey">{{
-                    t('login.webauthnUse')
-                  }}</v-btn>
+              <template v-if="auth.providers?.oidc">
+                <div class="d-flex align-center my-4">
+                  <v-divider />
+                  <span class="mx-3 text-medium-emphasis">{{ t('login.or') }}</span>
+                  <v-divider />
                 </div>
-                <v-form v-else @submit.prevent="submitCode">
-                  <v-text-field
-                    v-model="code"
-                    :label="requiredLabel(mfaMethod === 'totp' ? t('login.totpCode') : t('login.recoveryCode'))"
-                    :inputmode="mfaMethod === 'totp' ? 'numeric' : 'text'"
-                    autocomplete="one-time-code"
-                    autofocus
-                    class="mb-2"
-                  />
-                  <v-btn type="submit" color="primary" block size="large" :loading="busy" :disabled="!code">{{ t('login.verify') }}</v-btn>
-                </v-form>
-                <v-btn variant="text" block class="mt-2" @click="back">{{ t('login.back') }}</v-btn>
+                <v-btn :href="oidcLoginUrl" variant="outlined" block size="large" :prepend-icon="mdiShieldKey">
+                  {{ t('login.oidc', { provider: oidcName }) }}
+                </v-btn>
               </template>
-            </v-card-text>
-          </v-card>
-          <p class="text-caption text-medium-emphasis text-center mt-6">{{ t('app.title') }}</p>
-        </v-col>
-      </v-row>
-    </v-container>
+            </template>
+
+            <!-- step 2: second factor -->
+            <template v-else>
+              <p class="mb-4">{{ t('login.mfaIntro') }}</p>
+              <v-btn-toggle v-model="mfaMethod" mandatory divided density="comfortable" class="mb-4 d-flex">
+                <v-btn v-if="mfaMethods.includes('totp')" value="totp" class="flex-grow-1">{{ t('login.totp') }}</v-btn>
+                <v-btn v-if="mfaMethods.includes('webauthn')" value="webauthn" class="flex-grow-1">{{ t('login.webauthn') }}</v-btn>
+                <v-btn v-if="mfaMethods.includes('recovery')" value="recovery" class="flex-grow-1">{{ t('login.recovery') }}</v-btn>
+              </v-btn-toggle>
+
+              <div v-if="mfaMethod === 'webauthn'">
+                <v-alert v-if="!webauthnSupported()" type="warning" variant="tonal" :text="t('login.webauthnUnsupported')" />
+                <v-btn v-else color="primary" block size="large" :prepend-icon="mdiKey" :loading="busy" @click="useSecurityKey">{{
+                  t('login.webauthnUse')
+                }}</v-btn>
+              </div>
+              <v-form v-else @submit.prevent="submitCode">
+                <v-text-field
+                  v-model="code"
+                  :label="requiredLabel(mfaMethod === 'totp' ? t('login.totpCode') : t('login.recoveryCode'))"
+                  :inputmode="mfaMethod === 'totp' ? 'numeric' : 'text'"
+                  autocomplete="one-time-code"
+                  autofocus
+                  class="mb-2"
+                />
+                <v-btn type="submit" color="primary" block size="large" :loading="busy" :disabled="!code">{{ t('login.verify') }}</v-btn>
+              </v-form>
+              <v-btn variant="text" block class="mt-2" @click="back">{{ t('login.back') }}</v-btn>
+            </template>
+          </v-card-text>
+        </v-card>
+      </div>
+    </div>
   </v-main>
 </template>
 
 <style scoped>
-/* a faint grid behind the sign-in card */
-.login {
-  background-image:
-    linear-gradient(rgba(var(--v-border-color), 0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(var(--v-border-color), 0.05) 1px, transparent 1px);
-  background-size: 32px 32px;
-}
-.login__container {
-  min-height: 100vh;
+.login__stage {
   display: flex;
   align-items: center;
+  justify-content: center;
+  gap: clamp(32px, 8vw, 120px);
+  min-height: 100vh;
+  padding: 24px;
 }
-.login__container > .v-row {
+.login__form {
   width: 100%;
+  max-width: 400px;
 }
 .login__logo :deep(.app-logo__name) {
-  color: rgb(var(--v-theme-on-background));
-  font-size: 1.15rem;
+  font-size: 2rem;
 }
-.login__logo :deep(.app-logo__sub) {
-  color: rgba(var(--v-theme-on-background), 0.6);
+.login__logo :deep(svg) {
+  width: 42px;
+  height: 42px;
+}
+.login__dial {
+  width: 260px;
+  margin-top: 28px;
+}
+/* phones: only the name above the form */
+@media (max-width: 799px) {
+  .login__stage {
+    flex-direction: column;
+    gap: 24px;
+  }
+  .login__dial {
+    display: none;
+  }
+  .login__logo {
+    justify-content: center;
+  }
 }
 </style>

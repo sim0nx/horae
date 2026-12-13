@@ -1,20 +1,26 @@
 <script setup lang="ts">
-import { mdiAccountPlus, mdiCardAccountDetails, mdiMagnify } from '@mdi/js'
+import { mdiAccountPlus, mdiArrowLeft, mdiCardAccountDetails, mdiMagnify } from '@mdi/js'
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useDisplay } from 'vuetify'
 
 import { api, errorMessage } from '@/api/client'
 import type { Contact, ContactPage } from '@/api/types'
+import CollectionSelect from '@/components/CollectionSelect.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import NameAvatar from '@/components/NameAvatar.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import { useCollectionsStore } from '@/stores/collections'
 import { useNotifyStore } from '@/stores/notify'
+import ContactCard from '@/views/contacts/ContactCard.vue'
 import ContactDialog from '@/views/contacts/ContactDialog.vue'
 
+/** The people of the address books; with enough room the chosen one is shown beside the list. */
 const PAGE = 50
 const { t } = useI18n()
 const notify = useNotifyStore()
 const store = useCollectionsStore()
+const { mdAndUp: wide } = useDisplay()
 
 const query = ref('')
 const book = ref<string | null>(null)
@@ -55,24 +61,39 @@ onMounted(async () => {
 })
 
 const pages = computed(() => Math.ceil((result.value?.total ?? 0) / PAGE))
-const bookNames = computed(() => Object.fromEntries(store.addressBooks.map((item) => [item.id, item.display_name])))
+const bookNames = computed(() =>
+  Object.fromEntries(store.addressBooks.map((item) => [item.id, item.is_owner ? item.display_name : `${item.display_name} · ${item.owner.display_name}`])),
+)
 const writable = computed(() => store.addressBooks.filter((item) => item.can_write))
 
+const chosen = ref<string | null>(null)
+/** The chosen contact; beside the list the first one, if none was chosen. */
+const current = computed(() => {
+  const items = result.value?.items ?? []
+  return items.find((item) => item.item_id === chosen.value) ?? (wide.value ? items[0] : undefined) ?? null
+})
+/** Phones show either the list or the person. */
+const list = computed(() => wide.value || !current.value)
+
 const dialogOpen = ref(false)
-const selected = ref<string | null>(null)
-function show(contact: Contact | null): void {
-  selected.value = contact?.item_id ?? null
+const edited = ref<string | null>(null)
+function edit(contact: Contact | null): void {
+  edited.value = contact?.item_id ?? null
   dialogOpen.value = true
+}
+const card = ref<{ load: () => Promise<void> } | null>(null)
+async function changed(): Promise<void> {
+  await Promise.all([load(), card.value?.load()])
 }
 </script>
 
 <template>
-  <page-header :title="t('contacts.title')" :subtitle="t('contacts.subtitle')">
+  <page-header v-if="list" :title="t('contacts.title')" :subtitle="t('contacts.subtitle')">
     <template #actions
-      ><v-btn color="primary" :prepend-icon="mdiAccountPlus" :disabled="!writable.length" @click="show(null)">{{ t('contacts.create') }}</v-btn></template
+      ><v-btn color="primary" :prepend-icon="mdiAccountPlus" :disabled="!writable.length" @click="edit(null)">{{ t('contacts.create') }}</v-btn></template
     >
   </page-header>
-  <div class="d-flex flex-wrap ga-2 mb-4">
+  <div v-if="list" class="d-flex flex-wrap ga-2 mb-4">
     <v-text-field
       v-model="query"
       :prepend-inner-icon="mdiMagnify"
@@ -82,52 +103,62 @@ function show(contact: Contact | null): void {
       style="min-width: 220px"
       @click:clear="query = ''"
     />
-    <v-select
+    <collection-select
       v-if="store.addressBooks.length > 1"
       v-model="book"
-      :items="[{ id: null, display_name: t('contacts.allBooks') }, ...store.addressBooks]"
-      item-title="display_name"
-      item-value="id"
+      :items="store.addressBooks"
+      :all-label="t('contacts.allBooks')"
       :label="t('contacts.book')"
       hide-details
-      style="max-width: 280px"
+      style="min-width: 220px; max-width: 320px"
     />
   </div>
-  <v-card>
-    <empty-state v-if="result && !result.items.length" :icon="mdiCardAccountDetails" :title="t(query ? 'contacts.noMatch' : 'contacts.none')" />
-    <v-table v-else hover>
-      <thead>
-        <tr>
-          <th>{{ t('contacts.fields.full_name') }}</th>
-          <th>{{ t('contacts.fields.email') }}</th>
-          <th>{{ t('contacts.fields.phone') }}</th>
-          <th>{{ t('contacts.fields.organization') }}</th>
-          <th v-if="store.addressBooks.length > 1">{{ t('contacts.book') }}</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="contact in result?.items" :key="contact.item_id" class="contacts__row" @click="show(contact)">
-          <td>
-            <button type="button" class="contacts__name" @click.stop="show(contact)">{{ contact.full_name }}</button>
-          </td>
-          <td>{{ contact.emails[0]?.value }}</td>
-          <td class="mono">{{ contact.phones[0]?.value }}</td>
-          <td>{{ contact.organization }}</td>
-          <td v-if="store.addressBooks.length > 1" class="text-medium-emphasis">{{ bookNames[contact.collection_id] }}</td>
-        </tr>
-      </tbody>
-    </v-table>
+  <v-card v-if="result && !result.items.length">
+    <empty-state :icon="mdiCardAccountDetails" :title="t(query ? 'contacts.noMatch' : 'contacts.none')" />
   </v-card>
-  <v-pagination v-if="pages > 1" v-model="page" :length="pages" :total-visible="7" density="comfortable" class="mt-4" />
-  <contact-dialog v-model="dialogOpen" :contact-id="selected" :books="writable" @changed="load" />
+  <div v-else-if="result" class="contacts">
+    <div v-if="list">
+      <v-card class="pa-2">
+        <button
+          v-for="contact in result.items"
+          :key="contact.item_id"
+          type="button"
+          class="side-item"
+          :class="{ 'side-item--active': contact.item_id === current?.item_id }"
+          :aria-current="contact.item_id === current?.item_id || undefined"
+          @click="chosen = contact.item_id"
+        >
+          <name-avatar :name="contact.full_name" />
+          <span class="side-item__text">
+            <span class="side-item__title">{{ contact.full_name }}</span>
+            <span class="side-item__note">{{
+              [contact.organization || contact.emails[0]?.value, store.addressBooks.length > 1 ? bookNames[contact.collection_id] : '']
+                .filter(Boolean)
+                .join(' · ')
+            }}</span>
+          </span>
+        </button>
+      </v-card>
+      <v-pagination v-if="pages > 1" v-model="page" :length="pages" :total-visible="3" density="comfortable" class="mt-4" />
+    </div>
+    <div v-if="current">
+      <v-btn v-if="!wide" variant="text" :prepend-icon="mdiArrowLeft" class="mb-3" @click="chosen = null">{{ t('contacts.back') }}</v-btn>
+      <contact-card ref="card" :contact-id="current.item_id" :book="bookNames[current.collection_id] ?? ''" @edit="edit(current)" />
+    </div>
+  </div>
+  <contact-dialog v-model="dialogOpen" :contact-id="edited" :books="writable" @changed="changed" />
 </template>
 
 <style scoped>
-.contacts__row {
-  cursor: pointer;
+.contacts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
 }
-.contacts__name {
-  font-weight: 500;
-  text-align: left;
+@media (min-width: 960px) {
+  .contacts {
+    grid-template-columns: minmax(240px, 2fr) minmax(0, 3fr);
+  }
 }
 </style>

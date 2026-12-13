@@ -3,6 +3,7 @@ import { createRouter, createWebHistory, type RouteLocationRaw } from 'vue-route
 import { onUnauthorized } from '@/api/client'
 import type { GlobalPermission } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
+import { takeReturn } from '@/stores/confirmation'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -26,8 +27,8 @@ export const router = createRouter({
         { path: '', name: 'home', component: () => import('@/views/calendar/CalendarView.vue') },
         { path: 'contacts', name: 'contacts', component: () => import('@/views/contacts/ContactsView.vue') },
         { path: 'collections', name: 'collections', component: () => import('@/views/collections/CollectionsView.vue') },
-        { path: 'collections/:id', name: 'collection', component: () => import('@/views/collections/CollectionView.vue'), props: true },
-        { path: 'setup', name: 'setup', component: () => import('@/views/SetupView.vue') },
+        { path: 'collections/:id', name: 'collection', component: () => import('@/views/collections/CollectionsView.vue'), props: true },
+        { path: 'setup', redirect: { name: 'profile', query: { tab: 'devices' } } },
         { path: 'admin', redirect: { name: 'overview' } },
         { path: 'admin/overview', name: 'overview', component: () => import('@/views/admin/OverviewView.vue'), meta: { permission: 'admin' } },
         {
@@ -68,6 +69,9 @@ router.beforeEach(async (to): Promise<RouteLocationRaw | true> => {
 
   // OIDC account linking returns to the success redirect ("/") with ?linked=1
   if (to.name === 'home' && to.query.linked) return { name: 'profile', query: { tab: 'security', linked: '1' } }
+
+  // confirming a sensitive change at the provider returns to "/" with ?confirmed=1: go back to where that was needed
+  if (to.name === 'home' && to.query.confirmed) return takeReturn() ?? { name: 'profile', query: { tab: 'security' } }
 
   if (to.meta.public) {
     if (!auth.loggedIn) return true

@@ -24,12 +24,14 @@ import {
 } from '@mdi/js'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
 
 import type { GlobalPermission } from '@/api/types'
 import AppLogo from '@/components/AppLogo.vue'
+import { colorOf } from '@/composables/calendar'
 import { useAuthStore } from '@/stores/auth'
+import { useCollectionsStore } from '@/stores/collections'
 import { useThemeStore } from '@/stores/theme'
 
 interface NavItem {
@@ -43,6 +45,8 @@ const { t } = useI18n()
 const auth = useAuthStore()
 const themeStore = useThemeStore()
 const router = useRouter()
+const route = useRoute()
+const collections = useCollectionsStore()
 // the sidebar stays from tablet width up; only phones get the slim top bar
 const { smAndDown: mobile } = useDisplay()
 
@@ -53,7 +57,6 @@ const mainItems = computed<NavItem[]>(() => [
   { title: t('nav.calendar'), icon: mdiCalendar, to: { name: 'home' } },
   { title: t('nav.contacts'), icon: mdiCardAccountDetails, to: { name: 'contacts' } },
   { title: t('nav.collections'), icon: mdiShareVariant, to: { name: 'collections' } },
-  { title: t('nav.setup'), icon: mdiCellphoneLink, to: { name: 'setup' } },
 ])
 const adminItems = computed<NavItem[]>(() =>
   (
@@ -112,9 +115,29 @@ async function logout(): Promise<void> {
         :prepend-icon="item.icon"
         :title="item.title"
         :exact="item.to.name === 'home'"
+        :active="item.to.name === 'collections' && route.name === 'collection' ? true : undefined"
         rounded="lg"
         color="primary"
       />
+      <!-- the key to the colours of the calendar; a click hides or shows one -->
+      <template v-if="route.name === 'home' && collections.calendars.length">
+        <v-list-subheader v-if="!rail || mobile" class="mt-3">{{ t('nav.calendars') }}</v-list-subheader>
+        <v-divider v-else class="my-2 mx-2" />
+        <v-list-item
+          v-for="item in collections.calendars"
+          :key="item.id"
+          role="checkbox"
+          :aria-checked="!collections.hidden.includes(item.id)"
+          :title="item.display_name"
+          :subtitle="item.is_owner ? undefined : item.owner.display_name"
+          rounded="lg"
+          class="app-nav__calendar"
+          :class="{ 'app-nav__calendar--off': collections.hidden.includes(item.id) }"
+          @click="collections.toggle(item.id)"
+        >
+          <template #prepend><span class="app-nav__color" :style="{ '--color': colorOf(item) }" /></template>
+        </v-list-item>
+      </template>
       <template v-if="adminItems.length">
         <v-list-subheader v-if="!rail || mobile" class="mt-3">{{ t('nav.administration') }}</v-list-subheader>
         <v-divider v-else class="my-2 mx-2" />
@@ -135,7 +158,14 @@ async function logout(): Promise<void> {
             </button>
           </template>
           <v-list density="compact" min-width="220">
-            <v-list-item :prepend-icon="mdiAccountCircle" :title="t('nav.profile')" :to="{ name: 'profile' }" />
+            <v-list-item :prepend-icon="mdiAccountCircle" :title="t('nav.profile')" :to="{ name: 'profile' }" :active="false" />
+            <v-list-item
+              v-if="!auth.restriction"
+              :prepend-icon="mdiCellphoneLink"
+              :title="t('nav.setup')"
+              :to="{ name: 'profile', query: { tab: 'devices' } }"
+              :active="false"
+            />
             <v-list-item :prepend-icon="themeIcon" :title="themeLabel" @click="themeStore.cycle()" />
             <v-divider class="my-1" />
             <v-list-item :prepend-icon="mdiLogout" :title="t('nav.logout')" @click="logout" />
@@ -158,7 +188,7 @@ async function logout(): Promise<void> {
   <!-- phones: a slim bar to open the navigation -->
   <v-app-bar v-if="mobile" color="sidebar" density="compact" flat>
     <v-app-bar-nav-icon :icon="mdiMenu" :aria-label="t('nav.menu')" @click="toggleDrawer" />
-    <app-logo />
+    <app-logo class="app-bar__logo" />
   </v-app-bar>
 
   <v-main>
@@ -171,25 +201,48 @@ async function logout(): Promise<void> {
 
 <style scoped>
 .app-nav {
-  border-right: 1px solid rgba(148, 163, 184, 0.12) !important;
+  border-right: 1px solid rgba(150, 180, 225, 0.16) !important;
+}
+.v-theme--dark.app-nav:not(.v-navigation-drawer--temporary) {
+  background: rgba(9, 15, 32, 0.45) !important;
 }
 .app-nav__brand {
+  color: #fff;
   padding: 20px 16px 12px;
 }
 .app-nav__brand--rail {
-  padding: 20px 11px 12px;
+  padding: 20px 13px 12px;
 }
 .app-nav__list :deep(.v-list-subheader) {
-  font-size: 0.68rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: #64748b;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: #9db0cb;
   min-height: 28px;
 }
 .app-nav__list :deep(.v-list-item) {
-  color: #cbd5e1;
+  color: #c3d0e4;
   margin-bottom: 2px;
+}
+.app-nav__list :deep(.v-list-item--active) {
+  background: linear-gradient(90deg, rgba(45, 212, 191, 0.3), rgba(45, 212, 191, 0.08));
+  color: #7df3e3;
+}
+.app-nav__list :deep(.v-list-item--active > .v-list-item__overlay) {
+  opacity: 0;
+}
+.app-nav__color {
+  width: 12px;
+  height: 12px;
+  margin: 0 38px 0 6px;
+  border: 2px solid var(--color);
+  border-radius: 4px;
+  background: var(--color);
+}
+.app-nav__calendar--off .app-nav__color {
+  background: transparent;
+}
+.app-nav__calendar--off :deep(.v-list-item-title) {
+  opacity: 0.65;
 }
 .app-nav__list :deep(.v-list-item-title) {
   font-size: 0.875rem;
@@ -200,7 +253,7 @@ async function logout(): Promise<void> {
   align-items: center;
   gap: 4px;
   padding: 10px 8px 14px;
-  border-top: 1px solid rgba(148, 163, 184, 0.12);
+  border-top: 1px solid rgba(150, 180, 225, 0.12);
 }
 .app-nav__user {
   display: flex;
@@ -218,7 +271,7 @@ async function logout(): Promise<void> {
 }
 .app-nav__user:hover,
 .app-nav__user:focus-visible {
-  background: rgba(148, 163, 184, 0.1);
+  background: rgba(150, 180, 225, 0.1);
   outline: none;
 }
 .app-nav__user-text {
@@ -238,12 +291,12 @@ async function logout(): Promise<void> {
 }
 .app-nav__user-mail {
   font-size: 0.72rem;
-  color: #94a3b8;
+  color: #9db0cb;
 }
 .app-nav__collapse {
-  color: #94a3b8;
+  color: #9db0cb;
 }
 .app-main {
-  max-width: 1440px;
+  max-width: 1560px;
 }
 </style>

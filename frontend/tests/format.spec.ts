@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { formatBytes } from '@/composables/format'
+import { formatBytes, initialsOf } from '@/composables/format'
 
 describe('formatBytes', () => {
   it.each([
@@ -12,5 +12,20 @@ describe('formatBytes', () => {
     [5000 * 1024 ** 4, '5000 TiB'],
   ])('%d → %s', (value, expected) => {
     expect(formatBytes(value)).toBe(expected)
+  })
+})
+
+describe('initialsOf', () => {
+  it('takes the first and the last word, also of addresses', () => {
+    expect(['Anna Weber', 'Anna Maria Weber', 'anna@example.org', 'anna.weber@example.org', 'team', 'Élodie Öz', ' ', '🦊 Fox'].map(initialsOf)).toEqual([
+      'AW',
+      'AW',
+      'A',
+      'AW',
+      'T',
+      'ÉÖ',
+      '?',
+      '🦊F',
+    ])
   })
 })

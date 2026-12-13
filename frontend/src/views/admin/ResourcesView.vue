@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { mdiDelete, mdiDoor, mdiPencil, mdiShareVariant } from '@mdi/js'
+import { mdiDelete, mdiDoor, mdiPencil, mdiPlus, mdiShareVariant } from '@mdi/js'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -93,7 +93,7 @@ async function remove(): Promise<void> {
 <template>
   <page-header :title="t('admin.resources.title')" :subtitle="t('admin.resources.subtitle')">
     <template #actions
-      ><v-btn color="primary" @click="openEdit(null)">{{ t('admin.resources.create') }}</v-btn></template
+      ><v-btn color="primary" :prepend-icon="mdiPlus" @click="openEdit(null)">{{ t('admin.resources.create') }}</v-btn></template
     >
   </page-header>
   <empty-state v-if="!loading && !rows.length" :icon="mdiDoor" :title="t('admin.resources.none')" />

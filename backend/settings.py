@@ -134,7 +134,8 @@ class ServerSettings(_Section):
     debug: Exposes the OpenAPI docs at /api/docs; never enable in production.
     allowed_origins: Origins (scheme://host[:port]) the web UI is served from; when set, state-changing browser
       requests from other origins are refused.
-    public_url: External base URL (e.g. https://horae.example.org) used in client setup instructions; defaults to the request URL.
+    public_url: External base URL (e.g. https://horae.example.org) used in client setup instructions (default: the request URL)
+      and for the links in mail (without it no mail is sent).
     workers: granian worker processes started by `scripts/serve.sh` and the container; explicit `--workers`
       arguments win. Parsing calendars is CPU-bound Python, so more workers serve more clients at once.
   """

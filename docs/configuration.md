@@ -34,6 +34,17 @@ SQLite is the default and fine for small installations. For many users or severa
 | `dav.max_messages_per_day` | Invitations and answers one person can send to another within a day. |
 | `dav.max_*` (others) | Limits of single objects and requests, also reported to clients. |
 
+## Outgoing mail
+
+Mail is set up in the web interface, under Settings, by an administrator: server, port, the connection (STARTTLS, TLS from
+the start, or none), whether the certificate is checked, an optional user and password, and the sender. A button sends a
+test mail to the administrator. The password is stored encrypted with the master key and never shown again; it is never
+sent over an unencrypted connection. Changing the settings needs a fresh confirmation and is recorded in the audit log.
+
+For now horae mails only the managers of a room about requests that wait for them. Links in mail are built from
+`server.public_url`, never from the address a request came in on; without it no mail is sent, and the settings page says
+so. Mail waits in the database and is sent in the background, with retries for a day.
+
 ## Single sign-on
 
 `oidc` connects an OpenID Connect provider. Register the redirect address

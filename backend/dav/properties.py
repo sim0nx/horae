@@ -558,6 +558,30 @@ async def _set_calendar_timezone(_ctx: Context, resource: Resource, value: Eleme
   collection.timezone = collections.check_timezone(xml.text_of(value))
 
 
+def _calendar_availability(tag: str) -> None:
+  # RFC 7953 §7.2.4, on the scheduling inbox; not in allprop. Apple's clients use the older name in the calendarserver
+  # namespace, which means the same (SabreDAV maps it too)
+
+  @_live(tag)
+  async def get(_ctx: Context, resource: Resource) -> Element | None:
+    inbox = _own_kind(resource, CollectionKind.INBOX)
+    return element(tag, text=inbox.availability) if inbox is not None and inbox.availability is not None else None
+
+  @_setter(tag)
+  async def put(ctx: Context, resource: Resource, value: Element | None) -> None:
+    inbox = _own_kind(resource, CollectionKind.INBOX)
+    if inbox is None:
+      raise DavError(403, 'not possible here', dav('cannot-modify-protected-property'))
+    text = await collections.check_availability(xml.text_of(value) if value is not None else '', ctx.settings.dav)
+    before = len(inbox.availability.encode()) if inbox.availability is not None else 0
+    (await quotas.usage(ctx.session, inbox.owner_id, ctx.settings.dav)).add(size=(len(text.encode()) if text is not None else 0) - before)
+    inbox.availability = text
+
+
+_calendar_availability(cal('calendar-availability'))
+_calendar_availability(calserver('calendar-availability'))
+
+
 @_live(cal('schedule-calendar-transp'))
 async def _schedule_calendar_transp(_ctx: Context, resource: Resource) -> Element | None:
   collection = _own_kind(resource, CollectionKind.CALENDAR)

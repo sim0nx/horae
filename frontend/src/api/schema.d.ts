@@ -1457,7 +1457,7 @@ export interface paths {
      *     Args:
      *       identity_id: The identity.
      *       session: The database session.
-     *       principal: The caller.
+     *       principal: The caller, confirmed a moment ago.
      */
     delete: operations['unlink_mine_api_v1_me_oidc__identity_id__delete']
     options?: never
@@ -1932,6 +1932,58 @@ export interface paths {
     patch: operations['update_my_principal_api_v1_principals_me_patch']
     trace?: never
   }
+  '/api/v1/principals/me/hours': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * My Hours
+     * @description The own working hours.
+     *
+     *     Args:
+     *       session: The database session.
+     *       caller: The caller.
+     *
+     *     Returns:
+     *       The hours.
+     */
+    get: operations['my_hours_api_v1_principals_me_hours_get']
+    /**
+     * Set My Hours
+     * @description Set the own working hours.
+     *
+     *     Args:
+     *       body: The hours.
+     *       request: The current request.
+     *       session: The database session.
+     *       caller: The caller.
+     *
+     *     Returns:
+     *       The hours.
+     */
+    put: operations['set_my_hours_api_v1_principals_me_hours_put']
+    post?: never
+    /**
+     * Remove My Hours
+     * @description Remove the own working hours (also those an application set).
+     *
+     *     Args:
+     *       request: The current request.
+     *       session: The database session.
+     *       caller: The caller.
+     *
+     *     Returns:
+     *       No hours.
+     */
+    delete: operations['remove_my_hours_api_v1_principals_me_hours_delete']
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/principals/{principal_id}': {
     parameters: {
       query?: never
@@ -2045,6 +2097,65 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/principals/{principal_id}/hours': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Room Hours
+     * @description The hours of a room or resource.
+     *
+     *     Args:
+     *       principal_id: The room.
+     *       request: The current request.
+     *       session: The database session.
+     *       caller: The caller.
+     *       principal: The caller's account.
+     *
+     *     Returns:
+     *       The hours.
+     */
+    get: operations['room_hours_api_v1_principals__principal_id__hours_get']
+    /**
+     * Set Room Hours
+     * @description Set the hours of a room or resource; with `accept-free`, `outside_hours` decides what happens outside them.
+     *
+     *     Args:
+     *       principal_id: The room.
+     *       body: The hours.
+     *       request: The current request.
+     *       session: The database session.
+     *       caller: The caller.
+     *       principal: The caller's account.
+     *
+     *     Returns:
+     *       The hours.
+     */
+    put: operations['set_room_hours_api_v1_principals__principal_id__hours_put']
+    post?: never
+    /**
+     * Remove Room Hours
+     * @description Remove the hours of a room or resource.
+     *
+     *     Args:
+     *       principal_id: The room.
+     *       request: The current request.
+     *       session: The database session.
+     *       caller: The caller.
+     *       principal: The caller's account.
+     *
+     *     Returns:
+     *       No hours.
+     */
+    delete: operations['remove_room_hours_api_v1_principals__principal_id__hours_delete']
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/roles': {
     parameters: {
       query?: never
@@ -2132,6 +2243,62 @@ export interface paths {
      *       The role.
      */
     patch: operations['update_role_api_v1_roles__role_id__patch']
+    trace?: never
+  }
+  '/api/v1/room-requests': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * List Requests
+     * @description Requests waiting in the rooms the caller may answer for, the next first.
+     *
+     *     Args:
+     *       session: The database session.
+     *       caller: The caller.
+     *       principal: The caller's account.
+     *
+     *     Returns:
+     *       The requests.
+     */
+    get: operations['list_requests_api_v1_room_requests_get']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/room-requests/{item_id}/answer': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Answer Request
+     * @description Accept or decline a request for the room; the organizer receives the answer, naming who gave it.
+     *
+     *     Args:
+     *       item_id: The room's copy of the meeting.
+     *       body: The answer.
+     *       request: The current request.
+     *       session: The database session.
+     *       caller: The caller.
+     *       principal: The caller's account.
+     */
+    post: operations['answer_request_api_v1_room_requests__item_id__answer_post']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
     trace?: never
   }
   '/api/v1/service-accounts': {
@@ -2287,6 +2454,83 @@ export interface paths {
      *       _actor: A user manager.
      */
     delete: operations['revoke_service_account_key_api_v1_service_accounts__account_id__api_keys__key_id__delete']
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/settings/mail': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Get Mail Settings
+     * @description The settings of outgoing mail.
+     *
+     *     Args:
+     *       request: The current request.
+     *       session: The database session.
+     *       _admin: An admin.
+     *
+     *     Returns:
+     *       The settings, without the password.
+     */
+    get: operations['get_mail_settings_api_v1_settings_mail_get']
+    /**
+     * Set Mail Settings
+     * @description Change the settings of outgoing mail; they decide where mail with links goes, so they need a fresh confirmation.
+     *
+     *     Args:
+     *       body: The settings.
+     *       request: The current request.
+     *       session: The database session.
+     *       _admin: An admin.
+     *       _confirmed: The session was confirmed a moment ago.
+     *
+     *     Returns:
+     *       The settings, without the password.
+     *
+     *     Raises:
+     *       Problem: 422 for settings that cannot work or would expose the password.
+     */
+    put: operations['set_mail_settings_api_v1_settings_mail_put']
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/settings/mail/test': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Test Mail Settings
+     * @description Send a test mail to the admin with the values of the form (the stored password unless another is given).
+     *
+     *     Args:
+     *       body: The settings to try.
+     *       request: The current request.
+     *       session: The database session.
+     *       admin: An admin.
+     *
+     *     Returns:
+     *       Whether the server took it, and what it said.
+     *
+     *     Raises:
+     *       Problem: 422 without an own address or for settings that cannot work, 429 after too many tests.
+     */
+    post: operations['test_mail_settings_api_v1_settings_mail_test_post']
+    delete?: never
     options?: never
     head?: never
     patch?: never
@@ -3835,6 +4079,33 @@ export interface components {
       detail?: components['schemas']['ValidationError'][]
     }
     /**
+     * HoursIn
+     * @description Working hours: outside them the time is unavailable for others (RFC 7953); invitations still arrive.
+     *
+     *     Attributes:
+     *       timezone: IANA timezone of the times.
+     *       slots: The hours.
+     */
+    HoursIn: {
+      /** Slots */
+      slots: components['schemas']['SlotIn'][]
+      /** Timezone */
+      timezone: string
+    }
+    /**
+     * HoursOut
+     * @description Working hours of a principal.
+     *
+     *     Attributes:
+     *       hours: The hours; None if there are none, or if an application set them in a form of its own.
+     *       custom: An application set them; they can only be replaced or removed here.
+     */
+    HoursOut: {
+      /** Custom */
+      custom: boolean
+      hours: components['schemas']['HoursIn'] | null
+    }
+    /**
      * IdentityOut
      * @description A linked provider account.
      *
@@ -4115,6 +4386,119 @@ export interface components {
      */
     LoginStatus: 'ok' | 'mfa_required'
     /**
+     * MailSettingsIn
+     * @description Outgoing mail.
+     *
+     *     Attributes:
+     *       enabled: Send mail.
+     *       host: The mail server (a name or an address).
+     *       port: Its port.
+     *       security: `starttls` (port 587), `tls` (port 465) or `none` (no password over it).
+     *       verify: Check the server's certificate (switch off only for a server you trust with a certificate of its own).
+     *       username: For authentication; empty without.
+     *       password: A new password; omitted keeps the stored one.
+     *       clear_password: Remove the stored password.
+     *       from_address: Sender address.
+     *       from_name: Sender display name.
+     */
+    MailSettingsIn: {
+      /**
+       * Clear Password
+       * @default false
+       */
+      clear_password: boolean
+      /**
+       * Enabled
+       * @default false
+       */
+      enabled: boolean
+      /** From Address */
+      from_address?: string | null
+      /**
+       * From Name
+       * @default horae
+       */
+      from_name: string
+      /**
+       * Host
+       * @default
+       */
+      host: string
+      /** Password */
+      password?: string | null
+      /**
+       * Port
+       * @default 587
+       */
+      port: number
+      /** @default starttls */
+      security: components['schemas']['Security']
+      /**
+       * Username
+       * @default
+       */
+      username: string
+      /**
+       * Verify
+       * @default true
+       */
+      verify: boolean
+    }
+    /**
+     * MailSettingsOut
+     * @description Outgoing mail as configured; the password is never returned.
+     *
+     *     Attributes:
+     *       enabled: Mail is sent.
+     *       host: The mail server.
+     *       port: Its port.
+     *       security: `starttls`, `tls` or `none`.
+     *       verify: The server's certificate is checked.
+     *       username: For authentication; empty without.
+     *       has_password: A password is stored.
+     *       from_address: Sender address.
+     *       from_name: Sender display name.
+     *       public_url: `server.public_url`, the base of every link in mail; without it no notification is sent.
+     */
+    MailSettingsOut: {
+      /** Enabled */
+      enabled: boolean
+      /** From Address */
+      from_address: string
+      /** From Name */
+      from_name: string
+      /** Has Password */
+      has_password: boolean
+      /** Host */
+      host: string
+      /** Port */
+      port: number
+      /** Public Url */
+      public_url: string | null
+      security: components['schemas']['Security']
+      /** Username */
+      username: string
+      /** Verify */
+      verify: boolean
+    }
+    /**
+     * MailTestResult
+     * @description What the mail server answered.
+     *
+     *     Attributes:
+     *       ok: The server took the test mail.
+     *       recipient: Where it went.
+     *       message: The server's error, if any.
+     */
+    MailTestResult: {
+      /** Message */
+      message: string
+      /** Ok */
+      ok: boolean
+      /** Recipient */
+      recipient: string
+    }
+    /**
      * MappingIn
      * @description Map a value of the roles claim to a role.
      *
@@ -4249,6 +4633,7 @@ export interface components {
       kind: components['schemas']['DavPrincipalKind']
       /** Name */
       name: string
+      outside_hours: components['schemas']['OutsideHours']
       /** Url */
       url: string
     }
@@ -4324,6 +4709,19 @@ export interface components {
       visibility: components['schemas']['Visibility']
     }
     /**
+     * OutsideHours
+     * @description How a room or resource that accepts when free answers a request outside its hours (its availability, RFC 7953).
+     *
+     *     No standard defines it: RFC 7953 §6 leaves the use of availability in scheduling open.
+     *
+     *     Attributes:
+     *       ACCEPT: Accept when free, as within the hours.
+     *       ASK: Leave the answer to the people who manage it, who are notified.
+     *       DECLINE: Decline.
+     * @enum {string}
+     */
+    OutsideHours: 'accept' | 'ask' | 'decline'
+    /**
      * PasswordChange
      * @description Change the own password.
      *
@@ -4391,6 +4789,7 @@ export interface components {
      *       description: What it is for.
      *       email: Address to invite it.
      *       booking_policy: Automatic answers to invitations.
+     *       outside_hours: With `accept-free`, the answer to a request outside its hours.
      *       url: Its DAV URL (path).
      */
     PrincipalOut: {
@@ -4409,6 +4808,7 @@ export interface components {
       kind: components['schemas']['DavPrincipalKind']
       /** Name */
       name: string
+      outside_hours: components['schemas']['OutsideHours']
       /** Url */
       url: string
     }
@@ -4451,6 +4851,7 @@ export interface components {
      *       description: What it is, how many seats, ...
      *       email: Address to invite it (needs no mailbox).
      *       booking_policy: How invitations are answered.
+     *       outside_hours: With `accept-free`, the answer to a request outside its hours.
      */
     ResourceCreate: {
       /** @default accept-free */
@@ -4467,6 +4868,8 @@ export interface components {
       kind: components['schemas']['DavPrincipalKind']
       /** Name */
       name: string
+      /** @default ask */
+      outside_hours: components['schemas']['OutsideHours']
     }
     /**
      * ResourceUpdate
@@ -4477,6 +4880,7 @@ export interface components {
      *       description: Description.
      *       email: Address to invite it.
      *       booking_policy: How invitations are answered.
+     *       outside_hours: With `accept-free`, the answer to a request outside its hours.
      */
     ResourceUpdate: {
       booking_policy?: components['schemas']['BookingPolicy'] | null
@@ -4486,6 +4890,7 @@ export interface components {
       display_name?: string | null
       /** Email */
       email?: string | null
+      outside_hours?: components['schemas']['OutsideHours'] | null
     }
     /**
      * Restriction
@@ -4591,6 +4996,75 @@ export interface components {
       /** Permissions */
       permissions?: components['schemas']['GlobalPermission'][] | null
     }
+    /**
+     * RoomAnswer
+     * @description An answer for the room.
+     *
+     *     Attributes:
+     *       accept: Accept, or decline.
+     */
+    RoomAnswer: {
+      /** Accept */
+      accept: boolean
+    }
+    /**
+     * RoomRequestOut
+     * @description A request a room has not answered.
+     *
+     *     Attributes:
+     *       id: The room's copy of the meeting.
+     *       room_id: The room.
+     *       room_name: Its name.
+     *       summary: What for.
+     *       start: The next instance.
+     *       end: Its end.
+     *       organizer: Address of the organizer.
+     *       organizer_name: Their name, if the request carries one.
+     *       recurring: Whether the meeting repeats.
+     */
+    RoomRequestOut: {
+      /**
+       * End
+       * Format: date-time
+       */
+      end: string
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string
+      /** Organizer */
+      organizer: string
+      /** Organizer Name */
+      organizer_name: string
+      /** Recurring */
+      recurring: boolean
+      /**
+       * Room Id
+       * Format: uuid
+       */
+      room_id: string
+      /** Room Name */
+      room_name: string
+      /**
+       * Start
+       * Format: date-time
+       */
+      start: string
+      /** Summary */
+      summary: string
+    }
+    /**
+     * Security
+     * @description How the connection to the mail server is protected.
+     *
+     *     Attributes:
+     *       STARTTLS: Plain connection upgraded with STARTTLS (usually port 587).
+     *       TLS: TLS from the start (usually port 465).
+     *       NONE: No encryption; credentials are never sent over it.
+     * @enum {string}
+     */
+    Security: 'starttls' | 'tls' | 'none'
     /**
      * SecuritySettingsIn
      * @description Change security settings.
@@ -4758,6 +5232,23 @@ export interface components {
       last_seen_at: string
       /** User Agent */
       user_agent: string | null
+    }
+    /**
+     * SlotIn
+     * @description Hours on one weekday.
+     *
+     *     Attributes:
+     *       day: 0 is Monday, 6 Sunday.
+     *       start: `HH:MM`.
+     *       end: `HH:MM` after the start; `24:00` ends the day.
+     */
+    SlotIn: {
+      /** Day */
+      day: number
+      /** End */
+      end: string
+      /** Start */
+      start: string
     }
     /**
      * Statistics
@@ -7361,6 +7852,79 @@ export interface operations {
       }
     }
   }
+  my_hours_api_v1_principals_me_hours_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HoursOut']
+        }
+      }
+    }
+  }
+  set_my_hours_api_v1_principals_me_hours_put: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['HoursIn']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HoursOut']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  remove_my_hours_api_v1_principals_me_hours_delete: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HoursOut']
+        }
+      }
+    }
+  }
   delete_resource_api_v1_principals__principal_id__delete: {
     parameters: {
       query?: never
@@ -7521,6 +8085,103 @@ export interface operations {
       }
     }
   }
+  room_hours_api_v1_principals__principal_id__hours_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        principal_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HoursOut']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  set_room_hours_api_v1_principals__principal_id__hours_put: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        principal_id: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['HoursIn']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HoursOut']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  remove_room_hours_api_v1_principals__principal_id__hours_delete: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        principal_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HoursOut']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
   list_roles_api_v1_roles_get: {
     parameters: {
       query?: never
@@ -7657,6 +8318,59 @@ export interface operations {
         content: {
           'application/json': components['schemas']['RoleOut']
         }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  list_requests_api_v1_room_requests_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['RoomRequestOut'][]
+        }
+      }
+    }
+  }
+  answer_request_api_v1_room_requests__item_id__answer_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        item_id: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RoomAnswer']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
       }
       /** @description Validation Error */
       422: {
@@ -7901,6 +8615,92 @@ export interface operations {
           [name: string]: unknown
         }
         content?: never
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  get_mail_settings_api_v1_settings_mail_get: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['MailSettingsOut']
+        }
+      }
+    }
+  }
+  set_mail_settings_api_v1_settings_mail_put: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['MailSettingsIn']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['MailSettingsOut']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+    }
+  }
+  test_mail_settings_api_v1_settings_mail_test_post: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['MailSettingsIn']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['MailTestResult']
+        }
       }
       /** @description Validation Error */
       422: {

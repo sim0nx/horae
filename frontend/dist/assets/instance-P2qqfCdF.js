@@ -1,0 +1,1 @@
+import{Di as e,I as t,fa as n}from"./index-BqtrX04h.js";var r=e(`instance`,()=>{let e=n(null);async function r(){return e.value??=await t.get(`/instance`),e.value}return{instance:e,load:r}});export{r as t};

@@ -10,6 +10,7 @@ import {
   mdiClipboardTextClock,
   mdiCog,
   mdiDoor,
+  mdiDoorClosed,
   mdiRobot,
   mdiChevronLeft,
   mdiChevronRight,
@@ -22,12 +23,13 @@ import {
   mdiWeatherNight,
   mdiWeatherSunny,
 } from '@mdi/js'
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
 
-import type { GlobalPermission } from '@/api/types'
+import { api } from '@/api/client'
+import type { GlobalPermission, RoomRequest } from '@/api/types'
 import AppLogo from '@/components/AppLogo.vue'
 import { colorOf } from '@/composables/calendar'
 import { useAuthStore } from '@/stores/auth'
@@ -39,6 +41,7 @@ interface NavItem {
   icon: string
   to: { name: string }
   permission?: GlobalPermission
+  badge?: number
 }
 
 const { t } = useI18n()
@@ -51,12 +54,33 @@ const collections = useCollectionsStore()
 const { smAndDown: mobile } = useDisplay()
 
 const drawerOpen = ref(!mobile.value)
+
+const waiting = ref(0)
+async function countWaiting(): Promise<void> {
+  try {
+    waiting.value = (await api.get<RoomRequest[]>('/room-requests')).length
+  } catch {
+    waiting.value = 0 // the entry is only a shortcut
+  }
+}
+onMounted(countWaiting)
+// answering on the page changes the count
+watch(
+  () => route.name,
+  (name, before) => {
+    if (before === 'room-requests' || name === 'room-requests') void countWaiting()
+  },
+)
 const rail = ref(false)
 
 const mainItems = computed<NavItem[]>(() => [
   { title: t('nav.calendar'), icon: mdiCalendar, to: { name: 'home' } },
   { title: t('nav.contacts'), icon: mdiCardAccountDetails, to: { name: 'contacts' } },
   { title: t('nav.collections'), icon: mdiShareVariant, to: { name: 'collections' } },
+  // requests to rooms wait for their managers: shown to resource managers, and to whoever has some waiting
+  ...(auth.can('resource.manage') || waiting.value > 0
+    ? [{ title: t('nav.roomRequests'), icon: mdiDoorClosed, to: { name: 'room-requests' }, badge: waiting.value }]
+    : []),
 ])
 const adminItems = computed<NavItem[]>(() =>
   (
@@ -118,7 +142,9 @@ async function logout(): Promise<void> {
         :active="item.to.name === 'collections' && route.name === 'collection' ? true : undefined"
         rounded="lg"
         color="primary"
-      />
+      >
+        <template v-if="item.badge" #append><v-badge :content="item.badge" color="primary" inline /></template>
+      </v-list-item>
       <!-- the key to the colours of the calendar; a click hides or shows one -->
       <template v-if="route.name === 'home' && collections.calendars.length">
         <v-list-subheader v-if="!rail || mobile" class="mt-3">{{ t('nav.calendars') }}</v-list-subheader>

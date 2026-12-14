@@ -29,6 +29,7 @@ export const router = createRouter({
         { path: 'collections', name: 'collections', component: () => import('@/views/collections/CollectionsView.vue') },
         { path: 'collections/:id', name: 'collection', component: () => import('@/views/collections/CollectionsView.vue'), props: true },
         { path: 'setup', redirect: { name: 'profile', query: { tab: 'devices' } } },
+        { path: 'rooms/requests', name: 'room-requests', component: () => import('@/views/rooms/RoomRequestsView.vue') },
         { path: 'admin', redirect: { name: 'overview' } },
         { path: 'admin/overview', name: 'overview', component: () => import('@/views/admin/OverviewView.vue'), meta: { permission: 'admin' } },
         {

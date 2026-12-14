@@ -9,10 +9,11 @@ import PageHeader from '@/components/PageHeader.vue'
 import AccountTab from './AccountTab.vue'
 import ApiKeysTab from './ApiKeysTab.vue'
 import DevicesTab from './DevicesTab.vue'
+import HoursTab from './HoursTab.vue'
 import SecurityTab from './SecurityTab.vue'
 import SessionsTab from './SessionsTab.vue'
 
-const TABS = ['account', 'devices', 'apiKeys', 'security', 'sessions'] as const
+const TABS = ['account', 'hours', 'devices', 'apiKeys', 'security', 'sessions'] as const
 type Tab = (typeof TABS)[number]
 
 const { t } = useI18n()
@@ -41,6 +42,7 @@ const tab = computed<Tab>({
     <v-divider />
     <v-tabs-window v-model="tab">
       <v-tabs-window-item value="account"><account-tab /></v-tabs-window-item>
+      <v-tabs-window-item v-if="available.includes('hours')" value="hours"><hours-tab /></v-tabs-window-item>
       <v-tabs-window-item v-if="available.includes('devices')" value="devices"><devices-tab /></v-tabs-window-item>
       <v-tabs-window-item value="security"><security-tab /></v-tabs-window-item>
       <v-tabs-window-item v-if="available.includes('apiKeys')" value="apiKeys"><api-keys-tab /></v-tabs-window-item>

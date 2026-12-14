@@ -18,6 +18,7 @@ from backend.db.models import (
   Grant,
   GranteeKind,
   Group,
+  OutsideHours,
   ServiceAccount,
   User,
 )
@@ -147,6 +148,7 @@ async def create_resource(
   description: str,
   email: str,
   booking_policy: BookingPolicy,
+  outside_hours: OutsideHours = OutsideHours.ASK,
   calendar: bool = True,
 ) -> DavPrincipal:
   """Create a room or a resource with a calendar for its bookings.
@@ -159,6 +161,7 @@ async def create_resource(
     description: What it is.
     email: Address used to invite it.
     booking_policy: How invitations are answered.
+    outside_hours: With `accept-free`, the answer outside its hours.
     calendar: Create its calendar; False if the caller does.
 
   Returns:
@@ -172,7 +175,9 @@ async def create_resource(
   if await session.scalar(sa.select(DavPrincipal.id).where(DavPrincipal.name == name)) is not None:
     raise Problem(409, 'Conflict', 'this name is in use')
   await _ensure_email_free(session, email)
-  principal = DavPrincipal(name=name, kind=kind, display_name=display_name, description=description, email=email, booking_policy=booking_policy)
+  principal = DavPrincipal(
+    name=name, kind=kind, display_name=display_name, description=description, email=email, booking_policy=booking_policy, outside_hours=outside_hours
+  )
   return await _create(session, principal, calendar=display_name if calendar else '', addressbook='')
 
 
@@ -184,6 +189,7 @@ async def update_resource(
   description: str | None = None,
   email: str | None = None,
   booking_policy: BookingPolicy | None = None,
+  outside_hours: OutsideHours | None = None,
 ) -> DavPrincipal:
   """Change a principal; `None` leaves a field unchanged.
 
@@ -194,6 +200,7 @@ async def update_resource(
     description: New description.
     email: New address.
     booking_policy: New policy.
+    outside_hours: New answer outside its hours.
 
   Returns:
     The principal.
@@ -207,6 +214,8 @@ async def update_resource(
     principal.description = description
   if booking_policy is not None:
     principal.booking_policy = booking_policy
+  if outside_hours is not None:
+    principal.outside_hours = outside_hours
   await session.flush()
   return principal
 

@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { mdiDelete, mdiDoor, mdiPencil, mdiPlus, mdiShareVariant } from '@mdi/js'
+import { mdiClockOutline, mdiDelete, mdiDoor, mdiPencil, mdiPlus, mdiShareVariant } from '@mdi/js'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { api, errorMessage } from '@/api/client'
-import { BOOKING_POLICIES, type BookingPolicy, type DavPrincipal } from '@/api/types'
+import { BOOKING_POLICIES, OUTSIDE_HOURS, type BookingPolicy, type DavPrincipal, type OutsideHours } from '@/api/types'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import HoursEditor from '@/components/HoursEditor.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import SharingCard from '@/components/SharingCard.vue'
 import { requiredLabel } from '@/composables/required'
@@ -47,6 +48,7 @@ const displayName = ref('')
 const description = ref('')
 const email = ref('')
 const policy = ref<BookingPolicy>('accept-free')
+const outside = ref<OutsideHours>('ask')
 const busy = ref(false)
 const error = ref('')
 
@@ -58,6 +60,7 @@ function openEdit(row: DavPrincipal | null): void {
   description.value = row?.description ?? ''
   email.value = row?.email ?? ''
   policy.value = row?.booking_policy ?? 'accept-free'
+  outside.value = row?.outside_hours ?? 'ask'
   error.value = ''
   editOpen.value = true
 }
@@ -65,7 +68,13 @@ function openEdit(row: DavPrincipal | null): void {
 async function save(): Promise<void> {
   busy.value = true
   error.value = ''
-  const body = { display_name: displayName.value.trim(), description: description.value, email: email.value.trim(), booking_policy: policy.value }
+  const body = {
+    display_name: displayName.value.trim(),
+    description: description.value,
+    email: email.value.trim(),
+    booking_policy: policy.value,
+    outside_hours: outside.value,
+  }
   try {
     if (editing.value) await api.patch(`/principals/${editing.value.id}`, body)
     else await api.post('/principals', { ...body, kind: kind.value, name: name.value.trim() })
@@ -80,6 +89,7 @@ async function save(): Promise<void> {
 }
 
 const sharing = ref<DavPrincipal | null>(null)
+const hoursOf = ref<DavPrincipal | null>(null)
 const toDelete = ref<DavPrincipal | null>(null)
 const deleteOpen = computed({ get: () => toDelete.value !== null, set: (open) => !open && (toDelete.value = null) })
 async function remove(): Promise<void> {
@@ -106,6 +116,7 @@ async function remove(): Promise<void> {
       <template #[`item.kind`]="{ item }">{{ t(`principals.kinds.${item.kind}`) }}</template>
       <template #[`item.booking_policy`]="{ item }">{{ t(`admin.resources.policies.${item.booking_policy}`) }}</template>
       <template #[`item.actions`]="{ item }">
+        <v-btn :icon="mdiClockOutline" variant="text" size="small" :aria-label="t('hours.title')" :title="t('hours.title')" @click="hoursOf = item" />
         <v-btn :icon="mdiShareVariant" variant="text" size="small" :aria-label="t('sharing.title')" :title="t('sharing.title')" @click="sharing = item" />
         <v-btn :icon="mdiPencil" variant="text" size="small" :aria-label="t('common.edit')" @click="openEdit(item)" />
         <v-btn :icon="mdiDelete" variant="text" color="error" size="small" :aria-label="t('common.delete')" @click="toDelete = item" />
@@ -140,6 +151,22 @@ async function remove(): Promise<void> {
             :items="BOOKING_POLICIES.map((value) => ({ value, title: t(`admin.resources.policies.${value}`) }))"
             :label="t('admin.resources.booking')"
           />
+          <v-select
+            v-if="policy === 'accept-free'"
+            v-model="outside"
+            :items="OUTSIDE_HOURS.map((value) => ({ value, title: t(`admin.resources.outside.${value}`) }))"
+            :label="t('admin.resources.outsideHours')"
+            :hint="t('admin.resources.outsideHint')"
+            persistent-hint
+          />
+          <v-alert
+            v-if="policy === 'accept-free' && outside === 'accept'"
+            type="info"
+            variant="tonal"
+            density="compact"
+            class="mt-3"
+            :text="t('admin.resources.acceptOutside')"
+          />
         </v-card-text>
         <v-card-actions>
           <v-spacer />
@@ -149,6 +176,19 @@ async function remove(): Promise<void> {
           }}</v-btn>
         </v-card-actions>
       </v-form>
+    </v-card>
+  </v-dialog>
+
+  <v-dialog :model-value="hoursOf !== null" max-width="720" @update:model-value="(open) => !open && (hoursOf = null)">
+    <v-card v-if="hoursOf" :title="t('hours.of', { name: hoursOf.display_name })">
+      <v-card-text>
+        <p class="text-medium-emphasis mb-4">{{ t('hours.roomIntro') }}</p>
+        <hours-editor :path="`/principals/${hoursOf.id}/hours`" />
+      </v-card-text>
+      <v-card-actions>
+        <v-spacer />
+        <v-btn variant="text" @click="hoursOf = null">{{ t('common.close') }}</v-btn>
+      </v-card-actions>
     </v-card>
   </v-dialog>
 

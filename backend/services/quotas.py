@@ -2,8 +2,10 @@
 
 import dataclasses
 import uuid
+from typing import Any
 
 import sqlalchemy as sa
+from sqlalchemy import orm
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.dav.errors import DavError
@@ -73,6 +75,24 @@ class Usage:
     return (objects <= 0 or self.objects + objects <= most) and (size <= 0 or self.size + size <= most_bytes)
 
 
+def octets(session: AsyncSession, column: orm.QueryableAttribute[str] | orm.QueryableAttribute[str | None]) -> sa.ColumnElement[Any]:
+  """The bytes of a text column, not its characters: limits are in bytes, as `Item.size` is.
+
+  PostgreSQL has `octet_length`; a CAST to bytea there would read backslashes as escapes and fail on text with a backslash.
+  SQLite counts the bytes of a text CAST to a BLOB.
+
+  Args:
+    session: The database session (for its dialect).
+    column: The column.
+
+  Returns:
+    The expression.
+  """
+  if session.get_bind().dialect.name == 'postgresql':
+    return sa.func.octet_length(column)
+  return sa.func.length(sa.cast(column, sa.LargeBinary))
+
+
 async def usage(session: AsyncSession, owner_id: uuid.UUID, settings: DavSettings) -> Usage:
   """Count what an owner stores. Messages in the inbox do not count: others put them there.
 
@@ -87,17 +107,13 @@ async def usage(session: AsyncSession, owner_id: uuid.UUID, settings: DavSetting
   owned = sa.select(Collection.id).where(Collection.owner_id == owner_id, Collection.kind.in_(_COUNTED))
   inside = Item.collection_id.in_(owned)
   objects, size = (await session.execute(sa.select(sa.func.count(), sa.func.coalesce(sa.func.sum(Item.size), 0)).where(inside))).one()
-  # the bytes of the properties, not their characters: the limits are in bytes, as `Item.size` is. PostgreSQL has
-  # octet_length; a CAST to bytea there would parse backslashes as escapes and fail on text like `C:\q`. SQLite
-  # counts the bytes of a text CAST to a BLOB
-  if session.get_bind().dialect.name == 'postgresql':
-    octets = sa.func.octet_length(DeadProperty.value)
-  else:
-    octets = sa.func.length(sa.cast(DeadProperty.value, sa.LargeBinary))
-  length = sa.select(sa.func.coalesce(sa.func.sum(octets), 0))
+  # the properties clients stored, and the availability of the inbox, count in bytes
+  length = sa.select(sa.func.coalesce(sa.func.sum(octets(session, DeadProperty.value)), 0))
   of_collections = await session.scalar(length.where(DeadProperty.collection_id.in_(owned))) or 0
   of_items = await session.scalar(length.where(DeadProperty.item_id.in_(sa.select(Item.id).where(inside)))) or 0
-  return Usage(int(objects), int(size) + int(of_collections) + int(of_items), settings)
+  hours = octets(session, Collection.availability)
+  of_availability = await session.scalar(sa.select(sa.func.coalesce(sa.func.sum(hours), 0)).where(Collection.owner_id == owner_id)) or 0
+  return Usage(int(objects), int(size) + int(of_collections) + int(of_items) + int(of_availability), settings)
 
 
 async def check_collections(session: AsyncSession, owner: DavPrincipal, settings: DavSettings) -> None:

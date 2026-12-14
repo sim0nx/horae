@@ -31,7 +31,7 @@ from backend.services import freebusy as freebusy_service
 
 logger = logging.getLogger(__name__)
 
-DAV_CLASSES = '1, 2, 3, access-control, extended-mkcol, bind, calendar-access, calendar-schedule, calendar-auto-schedule, addressbook'
+DAV_CLASSES = '1, 2, 3, access-control, extended-mkcol, bind, calendar-access, calendar-schedule, calendar-auto-schedule, calendar-availability, addressbook'
 CALENDAR_TYPES = frozenset({'text/calendar', 'application/octet-stream', ''})
 CARD_TYPES = frozenset({'text/vcard', 'text/x-vcard', 'text/directory', 'application/octet-stream', ''})
 FREE_BUSY_PAST = dt.timedelta(days=7)

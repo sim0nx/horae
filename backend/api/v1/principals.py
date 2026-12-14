@@ -17,8 +17,8 @@ from backend.dav import urls
 from backend.dav.errors import DavError
 from backend.dav.privileges import LEVEL_PRIVILEGES, AccessLevel, Privilege, level_of, minimal_tags_of
 from backend.db.engine import DbSession
-from backend.db.models import BookingPolicy, Collection, CollectionKind, DavPrincipal, DavPrincipalKind, Grant, GranteeKind
-from backend.services import access, collections
+from backend.db.models import BookingPolicy, Collection, CollectionKind, DavPrincipal, DavPrincipalKind, Grant, GranteeKind, OutsideHours
+from backend.services import access, collections, hours
 from backend.services import principals as principal_service
 
 router = fastapi.APIRouter(prefix='/principals', tags=['principals'])
@@ -37,6 +37,7 @@ class PrincipalOut(pydantic.BaseModel):
     description: What it is for.
     email: Address to invite it.
     booking_policy: Automatic answers to invitations.
+    outside_hours: With `accept-free`, the answer to a request outside its hours.
     url: Its DAV URL (path).
   """
 
@@ -47,6 +48,7 @@ class PrincipalOut(pydantic.BaseModel):
   description: str
   email: str | None
   booking_policy: BookingPolicy
+  outside_hours: OutsideHours
   url: str
 
   @classmethod
@@ -67,6 +69,7 @@ class PrincipalOut(pydantic.BaseModel):
       description=row.description,
       email=row.email,
       booking_policy=row.booking_policy,
+      outside_hours=row.outside_hours,
       url=urls.principal_url(row),
     )
 
@@ -109,6 +112,7 @@ class ResourceCreate(Strict):
     description: What it is, how many seats, ...
     email: Address to invite it (needs no mailbox).
     booking_policy: How invitations are answered.
+    outside_hours: With `accept-free`, the answer to a request outside its hours.
   """
 
   kind: DavPrincipalKind
@@ -117,6 +121,7 @@ class ResourceCreate(Strict):
   description: Description = ''
   email: Email
   booking_policy: BookingPolicy = BookingPolicy.ACCEPT_FREE
+  outside_hours: OutsideHours = OutsideHours.ASK
 
 
 class ResourceUpdate(Strict):
@@ -127,12 +132,81 @@ class ResourceUpdate(Strict):
     description: Description.
     email: Address to invite it.
     booking_policy: How invitations are answered.
+    outside_hours: With `accept-free`, the answer to a request outside its hours.
   """
 
   display_name: Name | None = None
   description: Description | None = None
   email: Email | None = None
   booking_policy: BookingPolicy | None = None
+  outside_hours: OutsideHours | None = None
+
+
+class SlotIn(Strict):
+  """Hours on one weekday.
+
+  Attributes:
+    day: 0 is Monday, 6 Sunday.
+    start: `HH:MM`.
+    end: `HH:MM` after the start; `24:00` ends the day.
+  """
+
+  day: int = pydantic.Field(ge=0, le=6)
+  start: str = pydantic.Field(pattern=r'^([01][0-9]|2[0-3]):[0-5][0-9]$')
+  end: str = pydantic.Field(pattern=r'^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$')
+
+
+class HoursIn(Strict):
+  """Working hours: outside them the time is unavailable for others (RFC 7953); invitations still arrive.
+
+  Attributes:
+    timezone: IANA timezone of the times.
+    slots: The hours.
+  """
+
+  timezone: str = pydantic.Field(max_length=64)
+  slots: list[SlotIn] = pydantic.Field(max_length=hours.MAX_SLOTS)
+
+
+class HoursOut(pydantic.BaseModel):
+  """Working hours of a principal.
+
+  Attributes:
+    hours: The hours; None if there are none, or if an application set them in a form of its own.
+    custom: An application set them; they can only be replaced or removed here.
+  """
+
+  hours: HoursIn | None
+  custom: bool
+
+  @classmethod
+  def of(cls, text: str | None) -> 'HoursOut':
+    """Build from a stored availability.
+
+    Args:
+      text: The `CALDAV:calendar-availability`.
+
+    Returns:
+      The API representation.
+    """
+    found = hours.read(text)
+    shown = HoursIn(timezone=found.timezone, slots=[SlotIn(day=slot.day, start=slot.start, end=slot.end) for slot in found.slots]) if found else None
+    return cls(hours=shown, custom=hours.is_custom(text))
+
+
+async def _inbox(session: DbSession, owner: DavPrincipal) -> Collection:
+  inbox = next(iter(await collections.owned(session, owner, CollectionKind.INBOX)), None)
+  if inbox is None:
+    raise DavError(409, 'this principal has no scheduling inbox')
+  return inbox
+
+
+async def _set_hours(request: fastapi.Request, session: DbSession, owner: DavPrincipal, body: HoursIn | None) -> HoursOut:
+  inbox = await _inbox(session, owner)
+  wanted = hours.Hours(body.timezone, [hours.Slot(slot.day, slot.start, slot.end) for slot in body.slots]) if body is not None else None
+  await hours.store(session, inbox, wanted, app_state.settings(request).dav)
+  await session.flush()
+  return HoursOut.of(inbox.availability)
 
 
 class GrantOut(pydantic.BaseModel):
@@ -308,6 +382,51 @@ async def update_my_principal(body: MyPrincipalUpdate, session: DbSession, calle
   return await _mine(session, caller)
 
 
+@router.get('/me/hours')
+async def my_hours(session: DbSession, caller: CurrentCaller) -> HoursOut:
+  """The own working hours.
+
+  Args:
+    session: The database session.
+    caller: The caller.
+
+  Returns:
+    The hours.
+  """
+  return HoursOut.of((await _inbox(session, caller.principal)).availability)
+
+
+@router.put('/me/hours')
+async def set_my_hours(body: HoursIn, request: fastapi.Request, session: DbSession, caller: CurrentCaller) -> HoursOut:
+  """Set the own working hours.
+
+  Args:
+    body: The hours.
+    request: The current request.
+    session: The database session.
+    caller: The caller.
+
+  Returns:
+    The hours.
+  """
+  return await _set_hours(request, session, caller.principal, body)
+
+
+@router.delete('/me/hours')
+async def remove_my_hours(request: fastapi.Request, session: DbSession, caller: CurrentCaller) -> HoursOut:
+  """Remove the own working hours (also those an application set).
+
+  Args:
+    request: The current request.
+    session: The database session.
+    caller: The caller.
+
+  Returns:
+    No hours.
+  """
+  return await _set_hours(request, session, caller.principal, None)
+
+
 async def _resource(request: fastapi.Request, session: DbSession, principal_id: uuid.UUID) -> DavPrincipal:
   row = await principal_service.get(session, principal_id)
   if row.kind not in RESOURCE_KINDS:
@@ -337,6 +456,7 @@ async def create_resource(body: ResourceCreate, request: fastapi.Request, sessio
     description=body.description,
     email=body.email,
     booking_policy=body.booking_policy,
+    outside_hours=body.outside_hours,
   )
   # people who plan a meeting see when the room is taken, and by default also what for
   level = LEVEL_PRIVILEGES[AccessLevel.FREE_BUSY] | Privilege.SCHEDULE_DELIVER
@@ -361,7 +481,13 @@ async def update_resource(principal_id: uuid.UUID, body: ResourceUpdate, request
   """
   row = await _resource(request, session, principal_id)
   changed = await principal_service.update_resource(
-    session, row, display_name=body.display_name, description=body.description, email=body.email, booking_policy=body.booking_policy
+    session,
+    row,
+    display_name=body.display_name,
+    description=body.description,
+    email=body.email,
+    booking_policy=body.booking_policy,
+    outside_hours=body.outside_hours,
   )
   return PrincipalOut.of(changed)
 
@@ -377,6 +503,75 @@ async def delete_resource(principal_id: uuid.UUID, request: fastapi.Request, ses
     _actor: A resource manager.
   """
   await session.delete(await _resource(request, session, principal_id))
+
+
+async def _room_keeper(
+  request: fastapi.Request, session: DbSession, caller: CurrentCaller, principal: CurrentPrincipal, principal_id: uuid.UUID
+) -> DavPrincipal:
+  # who may set a room's hours: resource managers, and whoever may write to the room (its managers)
+  row = await _resource(request, session, principal_id)
+  if not manages(principal, row) and not await access.privileges_on_owner(session, caller, row) & Privilege.WRITE_CONTENT:
+    raise DavError(403, 'permission denied')
+  return row
+
+
+@router.get('/{principal_id}/hours')
+async def room_hours(principal_id: uuid.UUID, request: fastapi.Request, session: DbSession, caller: CurrentCaller, principal: CurrentPrincipal) -> HoursOut:
+  """The hours of a room or resource.
+
+  Args:
+    principal_id: The room.
+    request: The current request.
+    session: The database session.
+    caller: The caller.
+    principal: The caller's account.
+
+  Returns:
+    The hours.
+  """
+  row = await _room_keeper(request, session, caller, principal, principal_id)
+  return HoursOut.of((await _inbox(session, row)).availability)
+
+
+@router.put('/{principal_id}/hours')
+async def set_room_hours(
+  principal_id: uuid.UUID, body: HoursIn, request: fastapi.Request, *, session: DbSession, caller: CurrentCaller, principal: CurrentPrincipal
+) -> HoursOut:
+  """Set the hours of a room or resource; with `accept-free`, `outside_hours` decides what happens outside them.
+
+  Args:
+    principal_id: The room.
+    body: The hours.
+    request: The current request.
+    session: The database session.
+    caller: The caller.
+    principal: The caller's account.
+
+  Returns:
+    The hours.
+  """
+  row = await _room_keeper(request, session, caller, principal, principal_id)
+  return await _set_hours(request, session, row, body)
+
+
+@router.delete('/{principal_id}/hours')
+async def remove_room_hours(
+  principal_id: uuid.UUID, request: fastapi.Request, session: DbSession, caller: CurrentCaller, principal: CurrentPrincipal
+) -> HoursOut:
+  """Remove the hours of a room or resource.
+
+  Args:
+    principal_id: The room.
+    request: The current request.
+    session: The database session.
+    caller: The caller.
+    principal: The caller's account.
+
+  Returns:
+    No hours.
+  """
+  row = await _room_keeper(request, session, caller, principal, principal_id)
+  return await _set_hours(request, session, row, None)
 
 
 # --- access to everything a principal owns ------------------------------------------------------------------------------

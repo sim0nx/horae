@@ -17,12 +17,13 @@ from backend.dav.errors import DavError, calendar_condition, need_privileges
 from backend.dav.privileges import Privilege
 from backend.dav.xml import cal, href
 from backend.db.base import utcnow
-from backend.db.models import BookingPolicy, Collection, CollectionKind, DavPrincipal, Item
+from backend.db.models import BookingPolicy, Collection, CollectionKind, DavPrincipal, Item, OutsideHours
 from backend.ical import calendar as ical
 from backend.ical import contentlines, itip, times
 from backend.ical.contentlines import Component
 from backend.ical.itip import Role
-from backend.services import access, collections, compute, freebusy, items, principals, quotas
+from backend.services import access, collections, compute, freebusy, items, notifications, principals, quotas
+from backend.services.rooms import ROOM_KINDS
 from backend.settings import DavSettings
 
 # RFC 5546 §3.6 / RFC 6638 §3.2.9
@@ -278,26 +279,29 @@ async def _deliver_request(session: AsyncSession, sender: DavPrincipal, recipien
         prop.params['PARTSTAT'] = [answer]
   if not flooding:
     await items.store_message(session, inbox, contentlines.serialize(itip.message(view, 'REQUEST', utcnow())), uid, summary, sender=sender, settings=settings)
-  await _apply(session, sender, principal, uid, view, settings=settings)
+  stored = await _apply(session, sender, principal, uid, view, settings=settings)
+  if stored is not None and answer is None and principal.kind in ROOM_KINDS:
+    await notifications.room_request(session, principal, stored)  # nobody answered for the room: its managers must
   return status, answer
 
 
-async def _apply(session: AsyncSession, sender: DavPrincipal, principal: DavPrincipal, uid: str, view: Component, *, settings: DavSettings) -> None:
+async def _apply(session: AsyncSession, sender: DavPrincipal, principal: DavPrincipal, uid: str, view: Component, *, settings: DavSettings) -> Item | None:
   copies = [(item, calendar) for item, calendar in await _objects_of(session, principal, uid) if item.schedule_tag is not None]
   existing, calendar = copies[0] if copies else (None, await collections.default_calendar(session, principal))
   if calendar is None or (existing is None and event_type(view) not in calendar.components):
-    return
+    return None
   if existing is not None and itip.organizers(ical.parse_tree(existing.data)) != {_organizer_of(sender)}:
-    return  # somebody else's meeting with this UID: the invitation stays in the inbox, as a cancellation checks
+    return None  # somebody else's meeting with this UID: the invitation stays in the inbox, as a cancellation checks
   seq = await items.lock_collection(session, calendar)
   if existing is None and await session.scalar(sa.select(Item.id).where(Item.collection_id == calendar.id, Item.uid == uid)) is not None:
-    return  # an unrelated object with this UID: never overwrite it, the message stays in the inbox
+    return None  # an unrelated object with this UID: never overwrite it, the message stays in the inbox
   merged = itip.merge_request(view, ical.parse_tree(existing.data) if existing is not None else None)
   name = existing.name if existing is not None else f'{uuid.uuid4()}.ics'
   item = await items.store(session, calendar, name, contentlines.serialize(merged), seq=seq, settings=settings, existing=existing)
   item.schedule_tag = new_tag()
   item.sender_id = sender.id
   await session.flush()
+  return item
 
 
 def event_type(view: Component) -> str:
@@ -317,6 +321,10 @@ async def _automatic_answer(session: AsyncSession, principal: DavPrincipal, view
     return None
   if principal.booking_policy == BookingPolicy.ACCEPT_ALL:
     return 'ACCEPTED'
+  return await _accept_if_free(session, principal, view, uid)
+
+
+async def _accept_if_free(session: AsyncSession, principal: DavPrincipal, view: Component, uid: str) -> str | None:
   now = utcnow()
   calendar = await collections.default_calendar(session, principal)
   timezone = times.timezone_of(calendar.timezone if calendar is not None else None)
@@ -324,11 +332,23 @@ async def _automatic_answer(session: AsyncSession, principal: DavPrincipal, view
     wanted = await compute.run(ical.instances, view, now, now + BOOKING_HORIZON, timezone=timezone)
     if not wanted:
       return 'ACCEPTED'
-    busy = await freebusy.busy_of(session, principal, wanted[0].start, max(item.end for item in wanted), exclude_uid=uid)
+    first, last = wanted[0].start, max(item.end for item in wanted)
+    booked = await freebusy.busy_of(session, principal, first, last, exclude_uid=uid, with_availability=False)
+    if _conflicts(wanted, booked):
+      return 'DECLINED'
+    outside = _conflicts(wanted, await freebusy.unavailable_of(session, principal, first, last))
   except ical.TooManyInstancesError:
     return 'DECLINED'  # nobody can tell whether it is free
-  conflict = any(item.start < period.end and item.end > period.start for item in wanted for period in busy)
-  return 'DECLINED' if conflict else 'ACCEPTED'
+  if not outside:
+    return 'ACCEPTED'
+  # outside the hours (RFC 7953 leaves this to the server, §6): a person answers themself; a room as it is set up
+  if principal.kind not in ROOM_KINDS:
+    return None
+  return {OutsideHours.ACCEPT: 'ACCEPTED', OutsideHours.DECLINE: 'DECLINED', OutsideHours.ASK: None}[principal.outside_hours]
+
+
+def _conflicts(wanted: list[ical.Instance], periods: list[freebusy.Period]) -> bool:
+  return any(item.start < period.end and item.end > period.start for item in wanted for period in periods)
 
 
 async def _deliver_cancel(session: AsyncSession, sender: DavPrincipal, recipient: str, old: Component, settings: DavSettings) -> None:

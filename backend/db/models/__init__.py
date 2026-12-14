@@ -17,8 +17,10 @@ from backend.db.models.dav import (
   Item,
   Lock,
   MessageCount,
+  OutsideHours,
   Tombstone,
 )
+from backend.db.models.mail import MailOutbox
 from backend.db.models.oidc import LinkedVia, OidcIdentity, OidcLoginState, OidcPurpose, OidcRoleMapping
 from backend.db.models.setting import Setting
 from backend.db.models.user import Group, GroupMember, Role, RolePermission, RoleSource, User, UserRole, UserStatus
@@ -44,11 +46,13 @@ __all__ = [
   'LinkedVia',
   'Lock',
   'LoginThrottle',
+  'MailOutbox',
   'MessageCount',
   'OidcIdentity',
   'OidcLoginState',
   'OidcPurpose',
   'OidcRoleMapping',
+  'OutsideHours',
   'RecoveryCode',
   'Role',
   'RolePermission',

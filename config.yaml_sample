@@ -14,7 +14,7 @@ database:
   settings_check_seconds: 1800
 
 server:
-  # example: the address users see; needed behind a reverse proxy
+  # example: the address users see; needed behind a reverse proxy and for the links in mail
   public_url: https://horae.example.org
   # example: where the web UI is served from; changes from other origins are refused
   allowed_origins: [https://horae.example.org]

@@ -46,7 +46,7 @@ class Raw:
   content: bytes
 
 
-async def raw(client: httpx2.AsyncClient, method: str, url: str, accept_encoding: str, body: bytes = b'', **headers: str) -> Raw:
+async def raw(client: httpx2.AsyncClient, method: str, url: str, accept_encoding: str, body: bytes = b'', /, **headers: str) -> Raw:
   """A request whose answer is returned as sent (the test client would decode it)."""
   request = client.build_request(method, url, content=body, headers=headers | {'Accept-Encoding': accept_encoding})
   response = await client.send(request, stream=True)

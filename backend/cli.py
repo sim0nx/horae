@@ -80,7 +80,7 @@ def _create_admin(args: argparse.Namespace) -> int:
 
 async def _prune_async() -> int:
   from backend.db.engine import Database
-  from backend.services import audit, housekeeping, items
+  from backend.services import audit, housekeeping, items, mail
   from backend.settings import get_settings
 
   settings = get_settings()
@@ -92,6 +92,7 @@ async def _prune_async() -> int:
         'tombstone': await items.prune_tombstones(session, settings.dav.sync_history_days),
         **await housekeeping.prune_auth_state(session),
         **await housekeeping.prune_dav_state(session, older_than_days=settings.prune.audit_days),
+        'mail_outbox': await mail.prune(session, settings.prune.audit_days),
       }
       await session.commit()
   finally:

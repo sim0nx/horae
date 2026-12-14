@@ -44,6 +44,22 @@ class BookingPolicy(enum.StrEnum):
   ACCEPT_ALL = 'accept-all'
 
 
+class OutsideHours(enum.StrEnum):
+  """How a room or resource that accepts when free answers a request outside its hours (its availability, RFC 7953).
+
+  No standard defines it: RFC 7953 §6 leaves the use of availability in scheduling open.
+
+  Attributes:
+    ACCEPT: Accept when free, as within the hours.
+    ASK: Leave the answer to the people who manage it, who are notified.
+    DECLINE: Decline.
+  """
+
+  ACCEPT = 'accept'
+  ASK = 'ask'
+  DECLINE = 'decline'
+
+
 class CollectionKind(enum.StrEnum):
   """Kinds of collections.
 
@@ -85,6 +101,7 @@ class DavPrincipal(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     group_id: The user group, for groups.
     service_account_id: The service account, for services.
     booking_policy: Automatic answers to invitations.
+    outside_hours: With `accept-free`, the answer to a request outside its availability.
     default_calendar_id: Where invitations are stored; None = the oldest calendar.
   """
 
@@ -99,6 +116,9 @@ class DavPrincipal(UUIDPrimaryKeyMixin, TimestampMixin, Base):
   group_id: orm.Mapped[uuid.UUID | None] = orm.mapped_column(sa.ForeignKey('user_group.id', ondelete='CASCADE'), unique=True)
   service_account_id: orm.Mapped[uuid.UUID | None] = orm.mapped_column(sa.ForeignKey('service_account.id', ondelete='CASCADE'), unique=True)
   booking_policy: orm.Mapped[BookingPolicy] = orm.mapped_column(enum_column(BookingPolicy, 'booking_policy'), default=BookingPolicy.MANUAL)
+  outside_hours: orm.Mapped[OutsideHours] = orm.mapped_column(
+    enum_column(OutsideHours, 'outside_hours'), default=OutsideHours.ASK, server_default=OutsideHours.ASK.value
+  )
   default_calendar_id: orm.Mapped[uuid.UUID | None]  # no foreign key: principal and collection would reference each other
 
 
@@ -116,6 +136,8 @@ class Collection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     components: Allowed component types of a calendar (`CALDAV:supported-calendar-component-set`).
     timezone: `CALDAV:calendar-timezone`: an iCalendar object with one VTIMEZONE.
     transparent: Does not count for free/busy (`CALDAV:schedule-calendar-transp`).
+    availability: Of an inbox: `CALDAV:calendar-availability` (RFC 7953 §7.2.4), an iCalendar object with one
+      VAVAILABILITY; it counts for the free/busy time of the owner.
     sync_seq: Number of the last change; every change of a member increments it.
     sync_floor: Changes up to this number may have been forgotten; older sync tokens are invalid.
     owner: The owning principal.
@@ -134,6 +156,7 @@ class Collection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
   components: orm.Mapped[Any] = orm.mapped_column(sa.JSON, default=list)
   timezone: orm.Mapped[str | None] = orm.mapped_column(sa.Text)
   transparent: orm.Mapped[bool] = orm.mapped_column(default=False)
+  availability: orm.Mapped[str | None] = orm.mapped_column(sa.Text)
   sync_seq: orm.Mapped[int] = orm.mapped_column(sa.BigInteger, default=0)
   sync_floor: orm.Mapped[int] = orm.mapped_column(sa.BigInteger, default=0)
 

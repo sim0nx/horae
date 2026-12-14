@@ -8,6 +8,7 @@
 | RFC 3744, 5397 | access control lists and `current-user-principal` |
 | RFC 4791 | CalDAV: collections, `calendar-query`, `calendar-multiget`, `free-busy-query`, expansion of recurring events |
 | RFC 6638 | scheduling: inbox, outbox, automatic delivery and answers between users of this server |
+| RFC 7953 | availability: working hours (`VAVAILABILITY`) in calendars and in `CALDAV:calendar-availability` of the inbox, counted in free/busy |
 | RFC 6352 | CardDAV: `addressbook-query`, `addressbook-multiget` |
 | RFC 6578 | `sync-collection` |
 | RFC 5689 | extended `MKCOL` |
@@ -50,6 +51,8 @@ sender sees the schedule status 5.1.
 Every owner has a [limit](configuration.md) of collections, objects and stored data; beyond it requests are answered with 507
 and `DAV:quota-not-exceeded` (RFC 4331 §6). An inbox keeps the latest 1,000 messages.
 
+At most 100 `AVAILABLE` parts are stored in one availability, and at most 50 availabilities count in one free/busy answer.
+
 An answer holds at most 100 MB of calendar or address data; the rest is reported with 507, as for too many results. Invitations
 of more than 128 KB are not delivered, and an answer to an invitation counts only for dates the meeting really has.
 
@@ -58,6 +61,6 @@ of more than 128 KB are not delivered, and an answer to an invitation counts onl
 - Invitations by e-mail (iMIP, RFC 6047) and between servers. Attendees without an account on this server get the
   schedule status 5.3 and no message.
 - Attachments managed by the server (RFC 8607); inline attachments and links work.
-- WebDAV-Push, `VAVAILABILITY` (RFC 7953), jCal and jCard, time zones by reference (RFC 7808).
+- WebDAV-Push, jCal and jCard, time zones by reference (RFC 7808).
 - Subscriptions to calendars elsewhere, LDAP, the `calendar-proxy` extension.
 - Tasks are synchronised between applications but not shown in the web interface.

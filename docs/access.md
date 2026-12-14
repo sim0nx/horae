@@ -91,3 +91,16 @@ address.
 
 A room is invited like a person. It accepts everything, accepts when it is free, or leaves the answer to the people who
 manage it. Its calendar shows everybody when it is taken, not by whom.
+
+A room can have hours (under Rooms and resources, or as `CALDAV:calendar-availability` of its inbox, RFC 7953). Outside
+them it is shown as unavailable. A room that accepts when it is free answers a request for a free time outside its hours
+as it is set up: it asks its managers, accepts as within its hours, or declines. A time that is booked is always
+declined. No standard says what a room should answer (RFC 7953 §6 leaves it open), so this is horae's choice.
+
+Its managers are the people and groups with write access to the room; without any, those who manage rooms and
+resources. They find waiting requests under **Room requests** and, when [mail](configuration.md#outgoing-mail) is set
+up, get an e-mail with a link to it. Until somebody answers, the organizer sees the room as not answered yet; the answer
+reaches the organizer naming who gave it (`SENT-BY`).
+
+People can set working hours too, in their profile. Others then see the time outside them as unavailable, but
+invitations still arrive at any time, and nobody answers them but the person.

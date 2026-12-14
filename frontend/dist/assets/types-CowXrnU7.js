@@ -1,1 +1,0 @@
-var e=[`admin`,`user.manage`,`resource.manage`,`collection.manage`,`audit.read`],t=[`free-busy`,`read`,`write`,`manage`],n=[`manual`,`accept-free`,`accept-all`];export{n,e as r,t};

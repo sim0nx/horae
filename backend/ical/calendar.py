@@ -58,6 +58,8 @@ MAX_INVITED_PAST = 10_000
 MAX_INVITED_PER_DAY = 16
 MAX_INVITED_RDATES = 500
 MAX_INVITED_BYTES = 128 * 1024  # it is stored twice for every recipient
+# RFC 7953 §8: servers MUST limit the complexity of availability data
+MAX_AVAILABLE = 100
 MIN_DATE = dt.datetime(1900, 1, 1, tzinfo=dt.UTC)
 MAX_DATE = dt.datetime(2200, 1, 1, tzinfo=dt.UTC)
 _BEGIN = re.compile(r'^BEGIN:', re.IGNORECASE | re.MULTILINE)
@@ -548,12 +550,107 @@ def validate(text: str, *, max_attendees: int | None = None) -> CalendarObject:
     _check_moments(parsed, component)
     first_start, last_end = _index_range(parsed, component)
     _check_recurrence(parsed, component)
+    if component == 'VAVAILABILITY':
+      first_start, last_end = _check_availability(tree, parsed)
   except InvalidCalendarError:
     raise
   except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError) as exc:  # values the libraries read but cannot use
     raise InvalidCalendarError(f'invalid value: {exc}') from exc
   _check_expandable(tree)
   return CalendarObject(uid, component, master_of(tree).value('SUMMARY')[:500], first_start, last_end, tree)
+
+
+def available_series(tree: Component) -> list[Component]:
+  """The AVAILABLE subcomponents of an object, as VCALENDARs of VEVENTs: one per UID, with the object's timezones.
+
+  An AVAILABLE recurs as an event does (RFC 7953 §3.1), so it is checked and calculated as one, with all the limits
+  that apply to events.
+
+  Args:
+    tree: A VCALENDAR with VAVAILABILITY components.
+
+  Returns:
+    One VCALENDAR per series.
+  """
+  zones = [child for child in tree.children if child.name == 'VTIMEZONE']
+  series: dict[str, list[Component]] = {}
+  for availability in tree.children:
+    if availability.name == 'VAVAILABILITY':
+      for child in availability.children:
+        if child.name == 'AVAILABLE':
+          series.setdefault(child.value('UID'), []).append(Component('VEVENT', child.props, child.children))
+  return [Component('VCALENDAR', tree.props, [*zones, *events]) for events in series.values()]
+
+
+def _check_availability(tree: Component, calendar: icalendar.Calendar) -> tuple[dt.datetime | None, dt.datetime | None]:
+  # RFC 7953 §3.1: one VAVAILABILITY (it does not recur) with AVAILABLE subcomponents; returns the index range
+  availability = main_components(tree)[0]
+  for name in ('RRULE', 'RDATE', 'EXDATE', 'RECURRENCE-ID'):
+    if availability.get(name) is not None:
+      raise InvalidCalendarError(f'VAVAILABILITY cannot have {name}')
+  if availability.get('DURATION') is not None and availability.get('DTSTART') is None:
+    raise InvalidCalendarError('VAVAILABILITY has a DURATION but no DTSTART')
+  if availability.get('DTEND') is not None and availability.get('DURATION') is not None:
+    raise InvalidCalendarError('VAVAILABILITY has both DTEND and DURATION')
+  if availability.value('BUSYTYPE').strip().upper() == 'FREE':
+    raise InvalidCalendarError('BUSYTYPE cannot be FREE')  # RFC 7953 §3.2
+  priority = availability.value('PRIORITY').strip()
+  if priority and not (priority.isascii() and priority.isdigit() and int(priority) <= 9):
+    raise InvalidCalendarError('PRIORITY must be a number from 0 to 9')
+  if (other := next((child.name for child in availability.children if child.name != 'AVAILABLE'), None)) is not None:
+    raise InvalidCalendarError(f'VAVAILABILITY cannot contain {other}')
+  if len(availability.children) > MAX_AVAILABLE:
+    raise InvalidCalendarError(f'at most {MAX_AVAILABLE} AVAILABLE components are allowed')
+  for child in availability.children:
+    _check_component(child)
+    if child.get('DTSTART') is None or not child.value('UID'):
+      raise InvalidCalendarError('AVAILABLE needs DTSTART and UID')
+    if child.get('DTEND') is not None and child.get('DURATION') is not None:
+      raise InvalidCalendarError('AVAILABLE has both DTEND and DURATION')
+  item = calendar.walk('VAVAILABILITY')[0]
+  for node in (item, *item.walk('AVAILABLE')):
+    for name in ('DTSTART', 'DTEND'):
+      if node.get(name) is not None and not isinstance(_moment(node, name), dt.datetime):
+        raise InvalidCalendarError(f'{name} of {node.name} must be a date with a time')
+  for series in available_series(tree):
+    _check_structure(series)
+    parsed = to_icalendar(series)
+    _check_moments(parsed, 'VEVENT')
+    _index_range(parsed, 'VEVENT')  # the dates of every series lie within what the server calculates
+    _check_recurrence(parsed, 'VEVENT')
+    _check_expandable(series)
+  return _availability_range(item)
+
+
+def availability_range(component: Any, *, timezone: dt.tzinfo = dt.UTC) -> tuple[dt.datetime | None, dt.datetime | None]:  # an icalendar component
+  """The period a VAVAILABILITY covers in UTC; None for an open start or end (RFC 7953 §3.1).
+
+  Args:
+    component: The VAVAILABILITY.
+    timezone: Timezone of floating times.
+
+  Returns:
+    Start and end.
+  """
+  start = _moment(component, 'DTSTART')
+  end = _moment(component, 'DTEND')
+  duration = getattr(component.get('DURATION'), 'dt', None)
+  if end is None and start is not None and isinstance(duration, dt.timedelta):
+    end = start + duration
+  return (times.to_utc(start, timezone) if start is not None else None, times.to_utc(end, timezone) if end is not None else None)
+
+
+def _availability_range(component: Any) -> tuple[dt.datetime | None, dt.datetime | None]:
+  start, end = availability_range(component)
+  if start is not None and end is not None and end < start:
+    raise InvalidCalendarError('the end is before the start')
+  if start is not None and start < MIN_DATE:
+    raise InvalidCalendarError('the start is too early', 'min-date-time')
+  if end is not None and end > MAX_DATE:
+    raise InvalidCalendarError('the end is too late', 'max-date-time')
+  # floating times are off by up to a day's offset when indexed as UTC
+  margin = times.MAX_OFFSET
+  return (start - margin if start is not None else None, end + margin if end is not None else None)
 
 
 def _check_expandable(tree: Component) -> None:

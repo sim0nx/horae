@@ -279,6 +279,23 @@ def _alarm_in_range(parent: Component, tree: Component, alarm: Component, window
   return ical.any_instance(tree, parent, window.start - margin, window.end + margin + ical.DAY, rings, timezone=timezone)
 
 
+def _availability_in_range(tree: Component, component: Component, window: TimeRange, timezone: dt.tzinfo) -> bool:
+  # RFC 7953 §7.2.2: an open start or end reaches the window on that side
+  alone = Component(tree.name, tree.props, [*(child for child in tree.children if child.name == 'VTIMEZONE'), component])
+  start, end = ical.availability_range(ical.to_icalendar(alone).walk('VAVAILABILITY')[0], timezone=timezone)
+  return (start is None or window.end > start) and (end is None or window.start < end)
+
+
+def _available_in_range(tree: Component, component: Component, window: TimeRange, timezone: dt.tzinfo) -> bool:
+  # not defined by RFC 7953: an AVAILABLE matches when one of its instances overlaps, as an event does
+  uid = component.value('UID')
+  return any(
+    ical.instances(series, window.start, window.end, timezone=timezone, limit=1, cut=True)
+    for series in ical.available_series(tree)
+    if ical.main_components(series)[0].value('UID') == uid
+  )
+
+
 def _children_match(node: CompFilter, component: Component, tree: Component, timezone: dt.tzinfo) -> bool:
   if not all(prop.matches(component) for prop in node.props):
     return False
@@ -299,6 +316,10 @@ def _in_window(node: CompFilter, window: TimeRange, candidates: list[Component],
     return [alarm for alarm in candidates if _alarm_in_range(parent, tree, alarm, window, timezone)]
   if node.name == 'VTODO' and not ical.is_recurring(tree):
     return [task for task in candidates if _task_in_range(task, window, timezone)]
+  if node.name == 'VAVAILABILITY':
+    return [item for item in candidates if _availability_in_range(tree, item, window, timezone)]
+  if node.name == 'AVAILABLE':
+    return [item for item in candidates if _available_in_range(tree, item, window, timezone)]
   if node.name == 'VFREEBUSY':
     from backend.ical import freebusy  # noqa: PLC0415  # free/busy itself uses the filters' time range
 

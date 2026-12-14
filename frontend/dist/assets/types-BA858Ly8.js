@@ -1,0 +1,1 @@
+var e=[`admin`,`user.manage`,`resource.manage`,`collection.manage`,`audit.read`],t=[`free-busy`,`read`,`write`,`manage`],n=[`manual`,`accept-free`,`accept-all`],r=[`ask`,`accept`,`decline`],i=[`starttls`,`tls`,`none`];export{r as a,i,n,e as r,t};

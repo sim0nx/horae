@@ -16,6 +16,7 @@ from backend.api.proxy import ProxyHeadersMiddleware
 from backend.auth.oidc import OidcClient
 from backend.db.engine import Database
 from backend.security.secretbox import SecretBox
+from backend.services import mail, notifications  # noqa: F401  # notifications registers how its mail is written
 from backend.services.settings_cache import SettingsCache, run_listener
 from backend.settings import Settings, get_settings
 
@@ -41,10 +42,12 @@ def create_app(settings: Settings | None = None) -> fastapi.FastAPI:
   @contextlib.asynccontextmanager
   async def lifespan(_app: fastapi.FastAPI) -> AsyncGenerator[None]:
     listener = asyncio.create_task(run_listener(_app.state.settings_cache))
+    sender = asyncio.create_task(mail.run_sender(database, settings, secretbox))
     yield
-    listener.cancel()
-    with contextlib.suppress(asyncio.CancelledError):
-      await listener
+    for task in (listener, sender):
+      task.cancel()
+      with contextlib.suppress(asyncio.CancelledError):
+        await task
     await database.dispose()
 
   docs = settings.server.debug

@@ -12,7 +12,9 @@ from backend.dav.privileges import Privilege
 from backend.dav.xml import cal, dav
 from backend.db.models import Binding, Collection, CollectionKind, DavPrincipal, Grant, GranteeKind
 from backend.ical import calendar as ical
+from backend.services import compute
 from backend.services.principals import DEFAULT_COMPONENTS
+from backend.settings import DavSettings
 
 SCHEDULING_KINDS = frozenset({CollectionKind.INBOX, CollectionKind.OUTBOX})
 RESERVED_NAMES = frozenset({'inbox', 'outbox'})
@@ -344,6 +346,34 @@ async def set_grant(
   row.privileges = int(privileges)
   await session.flush()
   return row
+
+
+async def check_availability(text: str, settings: DavSettings) -> str | None:
+  """Check a `CALDAV:calendar-availability` value (RFC 7953 §7.2.4).
+
+  Args:
+    text: An iCalendar object with one VAVAILABILITY and its timezones; '' removes it.
+    settings: DAV settings (size of an object).
+
+  Returns:
+    The object, with the definitions of well-known timezones it uses; None to remove it.
+
+  Raises:
+    DavError: 403 unless it is a valid VAVAILABILITY and nothing else.
+  """
+  text = text.strip()
+  if not text:
+    return None
+  if len(text.encode()) > settings.max_resource_kb * 1024:
+    raise DavError(403, 'the availability is too large', cal('max-resource-size'))
+  completed = ical.with_timezones(text)
+  try:
+    found = await compute.run(ical.validate, completed)
+  except ical.InvalidCalendarError as exc:
+    raise DavError(403, str(exc), cal('valid-calendar-data')) from exc
+  if found.component != 'VAVAILABILITY':
+    raise DavError(403, 'expected one VAVAILABILITY', cal('valid-calendar-data'))
+  return completed
 
 
 def check_timezone(text: str) -> str | None:
